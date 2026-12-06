@@ -355,6 +355,9 @@ class RiggingPage : DeckPage
     readonly Panel scroll = new Panel();
     readonly Label heading = new Label();
     readonly List<SwitchRow> rows = new List<SwitchRow>();
+    readonly Label startHeading = new Label();
+    readonly List<StartupRow> startRows = new List<StartupRow>();
+    string startKeys = "";
     bool busy;
 
     public RiggingPage(MainForm host) : base(host)
@@ -374,18 +377,97 @@ class RiggingPage : DeckPage
             rows.Add(row);
             scroll.Controls.Add(row);
         }
+        startHeading.Text = "Starts with Windows";
+        startHeading.Font = Theme.SmallSemibold;
+        startHeading.TextAlign = ContentAlignment.BottomLeft;
+        scroll.Controls.Add(startHeading);
+        BuildStartup();
         Controls.Add(scroll);
+    }
+
+    // Rebuilds the startup rows when the set of entries changed (e.g. a program was installed).
+    void BuildStartup()
+    {
+        List<StartupItem> items = StartupItems.List();
+        var keys = new StringBuilder();
+        foreach (StartupItem it in items) keys.Append(it.Key).Append(it.Enabled ? "+" : "-").Append('\n');
+        if (keys.ToString() == startKeys) return;
+        startKeys = keys.ToString();
+        foreach (StartupRow r in startRows) { scroll.Controls.Remove(r); r.Dispose(); }
+        startRows.Clear();
+        foreach (StartupItem it in items)
+        {
+            var row = new StartupRow(it);
+            StartupRow r = row;
+            row.Button.Click += delegate { FlipStartup(r); };
+            startRows.Add(row);
+            scroll.Controls.Add(row);
+        }
+        LayoutRows();
+    }
+
+    void FlipStartup(StartupRow row)
+    {
+        if (busy) return;
+        StartupItem it = row.Item;
+        bool on = !it.Enabled;
+        if (!it.Machine)
+        {
+            try
+            {
+                StartupItems.SetEnabled(Registry.CurrentUser, it.Source, it.Name, on);
+                it.Enabled = on;
+                row.Message = on ? "Turned on: starts with Windows next time." : "Turned off: it will not start with Windows.";
+                row.MessageBad = false;
+            }
+            catch (Exception ex) { row.Message = "Failed: " + ex.Message; row.MessageBad = true; }
+            Logbook.Write("rigging.startup", (on ? "on" : "off") + " 1 item");
+            row.Sync();
+            startKeys = "";
+            return;
+        }
+        busy = true;
+        row.Button.Enabled = false;
+        var t = new Thread(() =>
+        {
+            var ctx = new CleanContext { Survey = false };
+            ctx.Options[StartupMachineSwitch.On.Key] = on;
+            ctx.Values["Entry"] = StartupMachineSwitch.Encode(it);
+            var res = new CleanResult { Id = "rigging.startup-machine" };
+            try { Runner.RunOne(new StartupMachineSwitch(), ctx, res); }
+            catch (Exception ex) { res.Error = ex.Message; }
+            BeginInvoke((Action)(() =>
+            {
+                busy = false;
+                row.Button.Enabled = true;
+                if (res.Error != null) { row.Message = "Failed: " + res.Error; row.MessageBad = true; }
+                else if (res.NeedsAdmin) { row.Message = Helper.Declined ? "Admin was declined, so nothing changed." : "This needs admin; nothing changed."; row.MessageBad = true; }
+                else { it.Enabled = on; row.Message = on ? "Turned on for all users." : "Turned off for all users."; row.MessageBad = false; }
+                Logbook.Write("rigging.startup", res.Error != null ? "failed" : res.NeedsAdmin ? "skipped (admin)" : (on ? "on" : "off") + " 1 item (all users)");
+                row.Sync();
+                startKeys = "";
+            }));
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
     }
 
     public override void FocusFirst() { if (rows.Count > 0) rows[0].Button.Focus(); }
 
-    public override void Reload() { if (!busy) foreach (SwitchRow r in rows) r.Read(); }
+    public override void Reload()
+    {
+        if (busy) return;
+        foreach (SwitchRow r in rows) r.Read();
+        BuildStartup();
+    }
 
     public override void ApplyTheme()
     {
         base.ApplyTheme();
         scroll.BackColor = Theme.Bg;
         heading.ForeColor = Theme.Muted;
+        startHeading.ForeColor = Theme.Muted;
     }
 
     public override void ApplyChrome()
@@ -399,6 +481,11 @@ class RiggingPage : DeckPage
         heading.SetBounds(Theme.S(16), y, w - Theme.S(32), Theme.S(30));
         y += Theme.S(34);
         foreach (SwitchRow r in rows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
+        y += Theme.S(8);
+        startHeading.SetBounds(Theme.S(16), y, w - Theme.S(32), Theme.S(30));
+        startHeading.Text = "Starts with Windows" + (startRows.Count > 0 ? " (" + startRows.Count + ")" : ": nothing");
+        y += Theme.S(34);
+        foreach (StartupRow r in startRows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
     }
 
     void Flip(SwitchRow row)
