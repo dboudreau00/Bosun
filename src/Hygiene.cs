@@ -105,6 +105,7 @@ static class Cleaners
         new BrowserCacheCleaner(),
         new AppCacheCleaner(),
         new DeliveryOptimizationCleaner(),
+        new UpdateCacheCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1349,6 +1350,44 @@ class DeliveryOptimizationCleaner : Cleaner
         if (Directory.Exists(Cache)) FileClean.ClearContents(Cache, count, after, null);
         r.Items = Math.Max(0, before.Items - after.Items);
         r.Bytes = Math.Max(0, before.Bytes - after.Bytes);
+    }
+}
+
+class UpdateCacheCleaner : Cleaner
+{
+    static string Download { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"SoftwareDistribution\Download"); } }
+
+    public override string Id { get { return "hygiene.update-cache"; } }
+    public override string Name { get { return "Windows Update downloads"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Update files Windows already downloaded"; } }
+    public override string Warning { get { return "An update that was waiting to install downloads again."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+    public override string[] Details
+    {
+        get { return new[] { @"%WINDIR%\SoftwareDistribution\Download", "Windows Update and BITS are stopped while it runs, then started again.", "Skipped while an update is installing." }; }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        if (!Directory.Exists(Download)) return;
+        if (Procs.Running("TiWorker", "TrustedInstaller") != null)
+        {
+            r.Note("Windows is installing updates now, so this was " + (ctx.Survey ? "counted but will be skipped." : "skipped."));
+            if (!ctx.Survey) return;
+        }
+        if (ctx.Survey) { FileClean.ClearContents(Download, ctx, r, null); return; }
+        string o;
+        Tool.Run("net.exe", "stop wuauserv /y", 120000, out o);
+        Tool.Run("net.exe", "stop bits /y", 120000, out o);
+        try { FileClean.ClearContents(Download, ctx, r, null); }
+        finally
+        {
+            Tool.Run("net.exe", "start bits", 120000, out o);
+            Tool.Run("net.exe", "start wuauserv", 120000, out o);
+        }
     }
 }
 
