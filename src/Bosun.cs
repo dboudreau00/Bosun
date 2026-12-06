@@ -14,8 +14,6 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Bosun")]
 [assembly: AssemblyProduct("Bosun")]
-[assembly: AssemblyVersion("0.0.48.0")]
-[assembly: AssemblyFileVersion("0.0.48.0")]
 
 static class Native
 {

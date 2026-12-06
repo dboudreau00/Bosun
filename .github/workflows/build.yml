@@ -19,3 +19,7 @@ jobs:
           $v = (Get-Item Bosun.exe).VersionInfo
           "Bosun.exe $((Get-Item Bosun.exe).Length) bytes, version $($v.FileVersion)"
           if ($v.FileDescription -ne 'Bosun') { throw 'unexpected file description' }
+          $s = (Get-Item BosunSetup.exe).VersionInfo
+          "BosunSetup.exe $((Get-Item BosunSetup.exe).Length) bytes, version $($s.FileVersion)"
+          if ($s.FileDescription -ne 'Bosun Setup') { throw 'unexpected setup description' }
+          if ($s.FileVersion -ne $v.FileVersion) { throw 'setup and app versions differ' }

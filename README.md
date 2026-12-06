@@ -18,10 +18,15 @@ The name comes from the bosun, the deckhand who looks after a ship's rigging, an
 
 ## Download
 
-Get `Bosun.exe` from the [latest release](https://github.com/dboudreau00/Bosun/releases/latest). It is one small file with no installer and nothing to set up.
+Get it from the [latest release](https://github.com/dboudreau00/Bosun/releases/latest), installed or portable:
+
+- **`BosunSetup.exe`** installs Bosun for your account in `%LOCALAPPDATA%\Programs\Bosun`, with a Start menu shortcut (and a desktop one if you tick it) and an entry in **Settings > Apps** to remove it. It shows the MIT license, needs no admin rights, and running a newer one updates Bosun in place. Installing keeps Bosun at a fixed path, which schedules rely on.
+- **`Bosun.exe`** is the same program as one portable file: run it from anywhere, nothing to set up.
+
+Removing Bosun from **Settings > Apps** can also remove its settings, logbook and saved layouts, and its schedules in Task Scheduler (that part asks for admin). For scripts: `BosunSetup.exe --quiet` installs (`--desktop` adds the desktop shortcut), and `"Uninstall Bosun.exe" --uninstall --quiet` removes it (`--settings` and `--schedules` remove those too).
 
 - Windows 10 or 11, 64-bit. It runs on the .NET Framework 4.8 that ships with Windows.
-- The file is not code-signed, so SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. Each release lists the file's SHA-256 so you can check it first.
+- The files are not code-signed, so SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. Each release lists the files' SHA-256 so you can check them first.
 
 ## Use
 
@@ -203,7 +208,7 @@ The list also refreshes each time you switch back to Bosun.
 build.cmd
 ```
 
-It uses the C# compiler that comes with Windows (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`), so there is nothing to install. It draws the icon from `src/Logo.cs` with `src/MakeIcon.cs`, then compiles the files in `src/` into `Bosun.exe`, referencing only assemblies and Windows Runtime metadata that are part of Windows.
+It uses the C# compiler that comes with Windows (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`), so there is nothing to install. It draws the icon from `src/Logo.cs` with `src/MakeIcon.cs`, then compiles the files in `src/` into `Bosun.exe`, referencing only assemblies and Windows Runtime metadata that are part of Windows. Last, it builds `BosunSetup.exe` from `src/Setup.cs`, with `Bosun.exe` and `LICENSE` inside it. The version for both is in `src/Version.cs`.
 
 | File | Holds |
 | --- | --- |
