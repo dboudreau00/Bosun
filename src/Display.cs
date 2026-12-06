@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -78,6 +79,7 @@ class WinItem
     public bool OffMain;
     public bool OffScreen;   // on no monitor at all (a monitor was unplugged, or the app saved a bad position)
     public string Device;    // the monitor it is on, null when off screen
+    public string Exe;       // program file name, for saved layouts
     public Bitmap Icon;
 }
 
@@ -115,6 +117,7 @@ static class WindowOps
                 OffMain = s == null || !s.Primary,
                 OffScreen = s == null,
                 Device = s != null ? s.DeviceName : null,
+                Exe = app[1] != null ? Path.GetFileName(app[1]) : app[0],
                 Icon = IconFor(hWnd, app[1]),
             };
             (it.OffScreen ? lost : it.OffMain ? off : on).Add(it);
@@ -521,6 +524,7 @@ class DisplayPage : DeckPage
     readonly FlatButton move = new FlatButton();
     readonly FlatButton gather = new FlatButton();
     readonly FlatButton identify = new FlatButton();
+    readonly FlatButton layouts = new FlatButton();
     readonly WindowList list = new WindowList();
     readonly MonitorMap map = new MonitorMap();
     readonly Label moveLabel = new Label();
@@ -565,7 +569,7 @@ class DisplayPage : DeckPage
         moveLabel.Text = "Move to";
         moveLabel.Font = Theme.Small;
         moveLabel.AutoSize = true;
-        map.Size = new Size(Theme.S(280), Theme.S(52));
+        map.Size = new Size(Theme.S(230), Theme.S(52));
         map.SelectedChanged += delegate { UpdateMoveButton(); };
         move.Primary = true;
         move.Height = Theme.S(40);
@@ -576,12 +580,21 @@ class DisplayPage : DeckPage
         host.Tips.SetToolTip(gather, "Moves every window on another monitor, or off screen, to this one");
         identify.Outline = true;
         identify.Text = "Identify";
-        identify.Font = Theme.Ui;
-        identify.Size = new Size(TextRenderer.MeasureText(identify.Text, identify.Font).Width + Theme.S(24), Theme.S(30));
+        identify.Font = Theme.Small;
         identify.Click += delegate { IdentifyForm.ShowAll(); };
         host.Tips.SetToolTip(identify, "Show each monitor's name on it for a moment (Ctrl+I)");
+        layouts.Outline = true;
+        layouts.Text = "Layouts";
+        layouts.Font = Theme.Small;
+        // Identify and Layouts sit stacked beside the map, so Bring all keeps its room in the footer.
+        int side = Math.Max(TextRenderer.MeasureText(identify.Text, Theme.Small).Width, TextRenderer.MeasureText(layouts.Text, Theme.Small).Width) + Theme.S(22);
+        identify.Size = new Size(side, Theme.S(24));
+        layouts.Size = new Size(side, Theme.S(24));
+        layouts.Click += delegate { LayoutMenu(); };
+        host.Tips.SetToolTip(layouts, "Save where every window is, and put them back later");
         footer.Controls.Add(moveLabel);
         footer.Controls.Add(identify);
+        footer.Controls.Add(layouts);
         footer.Controls.Add(gather);
         footer.Controls.Add(map);
         footer.Controls.Add(move);
@@ -626,10 +639,11 @@ class DisplayPage : DeckPage
     {
         moveLabel.Location = new Point(Theme.S(20), Theme.S(12));
         map.Location = new Point(Theme.S(17), Theme.S(32));
-        identify.Location = new Point(map.Right + Theme.S(10), map.Top + (map.Height - identify.Height) / 2);
+        identify.Location = new Point(map.Right + Theme.S(12), map.Top);
+        layouts.Location = new Point(identify.Left, map.Bottom - layouts.Height);
         move.Location = new Point(footer.Width - Theme.S(20) - move.Width, (footer.Height - move.Height) / 2);
         gather.Location = new Point(move.Left - Theme.S(10) - gather.Width, move.Top);
-        gather.Visible = gather.Left > identify.Right + Theme.S(10);
+        gather.Visible = gather.Left > layouts.Right + Theme.S(10);
     }
 
     void UpdateMoveButton()
@@ -738,6 +752,55 @@ class DisplayPage : DeckPage
         Reload();
     }
 
+    // Save the current layout, restore a saved one, or delete one.
+    void LayoutMenu()
+    {
+        var menu = new ContextMenuStrip { Renderer = new ThemedRenderer(), Font = Theme.Ui, ShowImageMargin = false };
+        menu.Items.Add("Save the current layout...", null, delegate
+        {
+            string name = AskText.Ask(Host, "Save layout", "A name for where the windows are now, e.g. Docked or Laptop only.", "");
+            if (string.IsNullOrEmpty(name)) return;
+            try
+            {
+                int n = Layouts.Save(name, all);
+                SetStatus("Saved \"" + name + "\": " + Format.Count(n, "window", "windows") + ".", false);
+                Logbook.Write("display.layout", "saved " + n + " windows");
+            }
+            catch (Exception ex) { SetStatus("The layout could not be saved: " + ex.Message, true); }
+        });
+        List<SavedLayout> saved = Layouts.Load();
+        if (saved.Count > 0)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            foreach (SavedLayout l in saved)
+            {
+                SavedLayout layout = l;
+                menu.Items.Add("Restore \"" + l.Name + "\"  (" + Format.Count(l.Windows != null ? l.Windows.Count : 0, "window", "windows") + ", " + l.Saved + ")", null, delegate { RestoreLayout(layout); });
+            }
+            var del = new ToolStripMenuItem("Delete");
+            foreach (SavedLayout l in saved)
+            {
+                string name = l.Name;
+                del.DropDownItems.Add(name, null, delegate { Layouts.Delete(name); SetStatus("Deleted \"" + name + "\".", false); });
+            }
+            del.DropDown.Renderer = new ThemedRenderer();
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(del);
+        }
+        menu.Closed += delegate { BeginInvoke((Action)(() => menu.Dispose())); };
+        menu.Show(layouts, new Point(0, layouts.Height));
+    }
+
+    void RestoreLayout(SavedLayout layout)
+    {
+        Reload();
+        int admin;
+        string done = Layouts.Restore(layout, all, out admin);
+        SetStatus("Restored \"" + layout.Name + "\": " + done + " windows." + (admin > 0 ? " " + admin + " run as administrator and stayed put." : ""), false);
+        Logbook.Write("display.layout", "restored " + done);
+        Reload();
+    }
+
     void SearchKeys(object sender, KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Down && list.Items.Count > 0) { list.Focus(); e.Handled = true; }
@@ -817,4 +880,205 @@ class IdentifyForm : Form
         open.Remove(this);
         base.OnFormClosed(e);
     }
+}
+
+// Saved window layouts: where each window was, so a set-up can be put back after docking or a monitor
+// change. Kept in %LOCALAPPDATA%\Bosun\layouts.json, which exists only once a layout is saved.
+class LayoutWindow
+{
+    public string App { get; set; }      // program file name, e.g. "Code.exe"
+    public string Title { get; set; }
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int W { get; set; }
+    public int H { get; set; }
+    public string State { get; set; }    // "normal", "max" or "min"
+}
+
+class SavedLayout
+{
+    public string Name { get; set; }
+    public string Saved { get; set; }
+    public List<LayoutWindow> Windows { get; set; }
+}
+
+static class Layouts
+{
+    [DllImport("user32.dll", SetLastError = true)] static extern bool GetWindowPlacement(IntPtr h, ref Placement p);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPlacement(IntPtr h, ref Placement p);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Placement
+    {
+        public int length, flags, showCmd;
+        public Native.POINT min, max;
+        public Native.RECT normal;
+    }
+
+    public static string FilePath
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bosun", "layouts.json"); }
+    }
+
+    public static List<SavedLayout> Load()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return new List<SavedLayout>();
+            var list = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<List<SavedLayout>>(File.ReadAllText(FilePath));
+            return list ?? new List<SavedLayout>();
+        }
+        catch { return new List<SavedLayout>(); }
+    }
+
+    static void Store(List<SavedLayout> all)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+        string tmp = FilePath + ".tmp";
+        File.WriteAllText(tmp, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(all));
+        if (File.Exists(FilePath)) File.Delete(FilePath);
+        File.Move(tmp, FilePath);
+    }
+
+    // Saves every pickable window under a name (replacing a layout of the same name). Returns the count.
+    public static int Save(string name, List<WinItem> windows)
+    {
+        var saved = new SavedLayout { Name = name, Saved = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Windows = new List<LayoutWindow>() };
+        foreach (WinItem it in windows)
+        {
+            var p = new Placement { length = Marshal.SizeOf(typeof(Placement)) };
+            if (!GetWindowPlacement(it.Handle, ref p)) continue;
+            saved.Windows.Add(new LayoutWindow
+            {
+                App = it.Exe, Title = it.Title,
+                X = p.normal.Left, Y = p.normal.Top, W = p.normal.Right - p.normal.Left, H = p.normal.Bottom - p.normal.Top,
+                State = p.showCmd == 3 ? "max" : p.showCmd == 2 ? "min" : "normal",
+            });
+        }
+        List<SavedLayout> all = Load();
+        all.RemoveAll(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase));
+        all.Add(saved);
+        Store(all);
+        return saved.Windows.Count;
+    }
+
+    public static void Delete(string name)
+    {
+        List<SavedLayout> all = Load();
+        all.RemoveAll(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (all.Count == 0) { try { File.Delete(FilePath); } catch { } }
+        else Store(all);
+    }
+
+    // Puts windows back: same program and title first, then the same program. Returns "restored of saved".
+    public static string Restore(SavedLayout layout, List<WinItem> open, out int admin)
+    {
+        admin = 0;
+        var used = new HashSet<IntPtr>();
+        int done = 0;
+        var pending = new List<LayoutWindow>(layout.Windows ?? new List<LayoutWindow>());
+        var order = new List<LayoutWindow>();
+        foreach (LayoutWindow w in pending) if (open.Exists(o => o.Exe == w.App && o.Title == w.Title)) order.Add(w);
+        foreach (LayoutWindow w in pending) if (!order.Contains(w)) order.Add(w);
+        foreach (LayoutWindow w in order)
+        {
+            WinItem match = open.Find(o => !used.Contains(o.Handle) && string.Equals(o.Exe, w.App, StringComparison.OrdinalIgnoreCase) && o.Title == w.Title)
+                         ?? open.Find(o => !used.Contains(o.Handle) && string.Equals(o.Exe, w.App, StringComparison.OrdinalIgnoreCase));
+            if (match == null || w.W <= 0 || w.H <= 0) continue;
+            used.Add(match.Handle);
+            var p = new Placement { length = Marshal.SizeOf(typeof(Placement)) };
+            if (!GetWindowPlacement(match.Handle, ref p)) continue;
+            p.normal = new Native.RECT { Left = w.X, Top = w.Y, Right = w.X + w.W, Bottom = w.Y + w.H };
+            p.showCmd = w.State == "max" ? 3 : w.State == "min" ? 7 : 1;
+            p.flags = 0;
+            if (SetWindowPlacement(match.Handle, ref p)) done++;
+            else if (Marshal.GetLastWin32Error() == 5) admin++;
+        }
+        return done + " of " + layout.Windows.Count;
+    }
+}
+
+// A one-line text prompt in the palette (used to name a layout).
+class AskText : Form
+{
+    readonly TextBox box = new TextBox();
+
+    public static string Ask(IWin32Window owner, string title, string label, string initial)
+    {
+        using (var f = new AskText(title, label, initial)) return f.ShowDialog(owner) == DialogResult.OK ? f.box.Text.Trim() : null;
+    }
+
+    AskText(string title, string label, string initial)
+    {
+        Text = "Bosun";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Theme.Surface;
+        Font = Theme.Ui;
+        int w = Theme.S(420), pad = Theme.S(22), y = pad;
+        Controls.Add(new Label { Text = title, Font = Theme.TileTitle, ForeColor = Theme.Text, AutoSize = false, Location = new Point(pad, y), Size = new Size(w - pad * 2, Theme.S(28)) });
+        y += Theme.S(36);
+        Controls.Add(new Label { Text = label, ForeColor = Theme.Muted, AutoSize = false, Location = new Point(pad, y), Size = new Size(w - pad * 2, Theme.S(20)) });
+        y += Theme.S(24);
+        box.Text = initial ?? "";
+        box.BorderStyle = BorderStyle.FixedSingle;
+        box.BackColor = Theme.Field;
+        box.ForeColor = Theme.Text;
+        box.MaxLength = 60;
+        box.SetBounds(pad, y, w - pad * 2, Theme.S(26));
+        Controls.Add(box);
+        y += Theme.S(44);
+        var ok = new FlatButton { Primary = true, Text = "Save", Height = Theme.S(36), Width = Theme.S(96), DialogResult = DialogResult.OK };
+        var no = new FlatButton { Outline = true, Text = "Cancel", Height = Theme.S(36), Width = Theme.S(96), DialogResult = DialogResult.Cancel };
+        ok.Location = new Point(w - pad - ok.Width, y);
+        no.Location = new Point(ok.Left - Theme.S(10) - no.Width, y);
+        Controls.Add(ok); Controls.Add(no);
+        AcceptButton = ok;
+        CancelButton = no;
+        box.TextChanged += delegate { ok.Enabled = box.Text.Trim().Length > 0; };
+        ok.Enabled = box.Text.Trim().Length > 0;
+        ClientSize = new Size(w, y + ok.Height + pad);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        int dark = Theme.Dark ? 1 : 0;
+        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, 4);
+        int cap = Theme.ColorRef(Theme.Surface), text = Theme.ColorRef(Theme.Text);
+        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_CAPTION_COLOR, ref cap, 4);
+        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_TEXT_COLOR, ref text, 4);
+    }
+
+    protected override void OnShown(EventArgs e) { base.OnShown(e); box.Focus(); box.SelectAll(); }
+}
+
+// Menu colours from the palette (the stock menu stays light in dark mode).
+class ThemedColors : ProfessionalColorTable
+{
+    public override Color ToolStripDropDownBackground { get { return Theme.Surface; } }
+    public override Color ImageMarginGradientBegin { get { return Theme.Surface; } }
+    public override Color ImageMarginGradientMiddle { get { return Theme.Surface; } }
+    public override Color ImageMarginGradientEnd { get { return Theme.Surface; } }
+    public override Color MenuItemSelected { get { return Theme.HoverSoft; } }
+    public override Color MenuItemSelectedGradientBegin { get { return Theme.HoverSoft; } }
+    public override Color MenuItemSelectedGradientEnd { get { return Theme.HoverSoft; } }
+    public override Color MenuItemBorder { get { return Theme.BorderStrong; } }
+    public override Color MenuBorder { get { return Theme.BorderStrong; } }
+    public override Color SeparatorDark { get { return Theme.Border; } }
+    public override Color SeparatorLight { get { return Theme.Border; } }
+}
+
+class ThemedRenderer : ToolStripProfessionalRenderer
+{
+    public ThemedRenderer() : base(new ThemedColors()) { RoundedEdges = false; }
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = e.Item.Enabled ? Theme.Text : Theme.Muted;
+        base.OnRenderItemText(e);
+    }
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e) { e.ArrowColor = Theme.Text; base.OnRenderArrow(e); }
 }
