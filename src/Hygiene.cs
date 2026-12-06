@@ -103,6 +103,7 @@ static class Cleaners
         new ErrorReportsCleaner(),
         new ShaderCacheCleaner(),
         new BrowserCacheCleaner(),
+        new AppCacheCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1255,6 +1256,57 @@ class BrowserCacheCleaner : Cleaner
                     string d = Path.Combine(p, "cache2");
                     if (Directory.Exists(d)) FileClean.ClearContents(d, ctx, r, null);
                 }
+            }
+        }
+    }
+}
+
+class AppCacheCleaner : Cleaner
+{
+    // (name, process, folder under %APPDATA%)
+    static readonly string[][] Apps =
+    {
+        new[] { "Discord", "Discord", "discord" },
+        new[] { "VS Code", "Code", "Code" },
+        new[] { "Teams (classic)", "Teams", @"Microsoft\Teams" },
+        new[] { "Slack", "slack", "Slack" },
+    };
+    static readonly string[] CacheDirs = { "Cache", "Code Cache", "GPUCache" };
+
+    public override string Id { get { return "hygiene.app-cache"; } }
+    public override string Name { get { return "App caches"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Cached content in Discord, VS Code, Teams (classic) and Slack"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details
+    {
+        get
+        {
+            return new[]
+            {
+                @"%APPDATA%\<app>\Cache, Code Cache and GPUCache only. Sign-ins and settings stay.",
+                "An app that is open is skipped; close it first to clean it.",
+            };
+        }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        foreach (string[] a in Apps)
+        {
+            string root = Path.Combine(roaming, a[2]);
+            if (!Directory.Exists(root)) continue;
+            if (Procs.Running(a[1]) != null)
+            {
+                r.Note(ctx.Survey ? a[0] + " is open and will be skipped unless you close it." : a[0] + " is open, so it was skipped. Close it to clean it.");
+                if (!ctx.Survey) continue;
+            }
+            foreach (string c in CacheDirs)
+            {
+                string d = Path.Combine(root, c);
+                if (Directory.Exists(d)) FileClean.ClearContents(d, ctx, r, null);
             }
         }
     }
