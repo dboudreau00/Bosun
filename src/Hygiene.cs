@@ -92,6 +92,7 @@ static class Cleaners
         new RunHistoryCleaner(),
         new SearchHistoryCleaner(),
         new MuiCacheCleaner(),
+        new ShredCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -707,6 +708,294 @@ class MuiCacheCleaner : Cleaner
     }
 }
 
+// Overwrites a drive's free space so deleted files cannot be carved back. Live files are never touched:
+// it fills free space with its own files inside a fresh hidden folder, then deletes them.
+//  1. MFT slack: many tiny files make NTFS reuse the records of deleted files (names and small files).
+//  2. Free clusters: large zero-filled files overwrite the data of deleted files.
+// It always keeps 512 MB free, and always removes its own files, including when stopped.
+class ShredCleaner : Cleaner
+{
+    const long Reserve = 512L * 1024 * 1024;
+    const long MftHeadroom = 32L * 1024 * 1024;
+    const int MftCap = 400000;
+    const int Buffer = 8 * 1024 * 1024;
+    const long ChunkFile = 1L * 1024 * 1024 * 1024;
+
+    public override string Id { get { return "hygiene.shred-freespace"; } }
+    public override string Name { get { return "Wipe free space"; } }
+    public override string Group { get { return "Deep clean"; } }
+    public override string Touches { get { return "Overwrites the free space on a drive so deleted files cannot be recovered"; } }
+    public override string Warning { get { return "Slow: it writes the whole free space once. Asks again before it starts."; } }
+    public override Risk Risk { get { return Risk.High; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+    public override bool DefaultOn { get { return false; } }
+
+    static readonly CleanOption Retrim = new CleanOption("ShredRetrim", "Retrim afterwards (SSD)", true);
+
+    public static DriveInfo[] Drives()
+    {
+        var list = new List<DriveInfo>();
+        foreach (DriveInfo d in DriveInfo.GetDrives())
+        {
+            try { if (d.DriveType == DriveType.Fixed && d.IsReady && d.DriveFormat == "NTFS") list.Add(d); } catch { }
+        }
+        return list.ToArray();
+    }
+
+    static string Letter(DriveInfo d) { return d.Name.Substring(0, 1).ToUpperInvariant(); }
+
+    // One on/off option per fixed NTFS drive, worked out on each side (the helper only accepts its own).
+    public override CleanOption[] Options
+    {
+        get
+        {
+            var o = new List<CleanOption>();
+            string system = Path.GetPathRoot(Environment.SystemDirectory).Substring(0, 1).ToUpperInvariant();
+            foreach (DriveInfo d in Drives())
+            {
+                string l = Letter(d);
+                o.Add(new CleanOption("ShredDrive." + l, "Drive " + l + ": (" + (Disk.IsSsd(l) ? "SSD" : "hard disk") + ", " + Format.Bytes(d.AvailableFreeSpace) + " free)", l == system));
+            }
+            o.Add(Retrim);
+            return o.ToArray();
+        }
+    }
+
+    public override string[] Details
+    {
+        get
+        {
+            return new[]
+            {
+                "Writes into <drive>\\.bosun-wipe-<random>, then deletes it. Existing files are not touched.",
+                "Keeps 512 MB free throughout. Stopping removes the fill files at once.",
+                "On an SSD, Windows and the drive may keep copies this cannot reach; Retrim then lets the drive discard the fill.",
+            };
+        }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        foreach (DriveInfo d in Drives())
+        {
+            string l = Letter(d);
+            if (!ctx.Option("ShredDrive." + l, false)) continue;
+            ctx.Check();
+            bool ssd = Disk.IsSsd(l);
+            long wipe = Math.Max(0, d.AvailableFreeSpace - Reserve);
+            if (ctx.Survey)
+            {
+                r.Items++;
+                r.Bytes += wipe;
+                if (ssd) r.Note("Drive " + l + ": is an SSD. Windows and the drive may keep copies this cannot reach.");
+                continue;
+            }
+            WipeDrive(d, ctx, r);
+            if (ssd && ctx.Option(Retrim.Key, true))
+            {
+                ctx.Report("Retrimming " + l + ":");
+                string output;
+                if (Tool.Run("defrag.exe", l + ": /L", 3600000, out output) != 0) r.Note("Retrim of " + l + ": did not finish.");
+            }
+        }
+        if (r.Items == 0 && r.Bytes == 0 && ctx.Survey) r.Note("No drive is selected.");
+    }
+
+    static void WipeDrive(DriveInfo d, CleanContext ctx, CleanResult r)
+    {
+        string l = Letter(d);
+        string work = Path.Combine(d.RootDirectory.FullName, ".bosun-wipe-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+        var made = new List<string>();
+        try
+        {
+            Directory.CreateDirectory(work);
+            // A fresh random name; refuse if it somehow is not a plain folder.
+            if ((File.GetAttributes(work) & FileAttributes.ReparsePoint) != 0) { r.Error = "The work folder was not a plain folder."; return; }
+            try { File.SetAttributes(work, FileAttributes.Directory | FileAttributes.Hidden); } catch { }
+
+            // 1. MFT slack, first: capped, so it leaves room for the fill.
+            // It stops once NTFS starts growing the MFT: by then every free record has been reused, and
+            // more tiny files would only enlarge the MFT for good (it never shrinks).
+            var tiny = new byte[16];
+            long mft0 = Disk.MftSize(l);
+            int n = 0;
+            while (n < MftCap)
+            {
+                if (n % 1024 == 0)
+                {
+                    ctx.Check();
+                    d = new DriveInfo(d.Name);
+                    if (d.AvailableFreeSpace <= Reserve + MftHeadroom) break;
+                    if (mft0 > 0 && Disk.MftSize(l) > mft0) break;
+                    if (n % 20480 == 0) ctx.Report("Wiping " + l + ": file records " + n.ToString("N0"));
+                }
+                string f = Path.Combine(work, "m" + n);
+                try { File.WriteAllBytes(f, tiny); } catch (IOException) { break; }
+                made.Add(f);
+                n++;
+            }
+            r.Items += n;
+
+            // 2. Free clusters, down to the reserve.
+            var buffer = new byte[Buffer];
+            long written = 0;
+            int chunk = 0;
+            bool full = false;
+            while (!full)
+            {
+                ctx.Check();
+                d = new DriveInfo(d.Name);
+                if (d.AvailableFreeSpace <= Reserve) break;
+                string f = Path.Combine(work, "f" + chunk++);
+                made.Add(f);
+                using (var fs = new FileStream(f, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                {
+                    long inFile = 0, sinceCheck = 0;
+                    while (inFile < ChunkFile)
+                    {
+                        if (sinceCheck >= 64L * 1024 * 1024)
+                        {
+                            ctx.Check();
+                            sinceCheck = 0;
+                            d = new DriveInfo(d.Name);
+                            ctx.Report("Wiping " + l + ": " + Format.Bytes(written) + " written, " + Format.Bytes(Math.Max(0, d.AvailableFreeSpace - Reserve)) + " to go");
+                        }
+                        long room = new DriveInfo(d.Name).AvailableFreeSpace - Reserve;
+                        if (room <= 0) { full = true; break; }
+                        int size = (int)Math.Min(buffer.Length, Math.Min(room, ChunkFile - inFile));
+                        try { fs.Write(buffer, 0, size); }
+                        catch (IOException) { full = true; break; }
+                        inFile += size; sinceCheck += size; written += size;
+                    }
+                }
+            }
+            r.Bytes += written;
+        }
+        finally
+        {
+            // Always give the space back, stopped or not. Only the files this run made.
+            ctx.Report("Removing the fill files on " + l + ":");
+            foreach (string f in made) { try { File.Delete(f); } catch { } }
+            try { Directory.Delete(work, false); } catch { }
+            if (Directory.Exists(work)) r.Note(work + " could not be removed; delete it to get the space back.");
+        }
+    }
+}
+
+// Whether a drive is an SSD: Windows reports "no seek penalty" for solid-state drives.
+static class Disk
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFile(string path, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(IntPtr h, uint code, ref PropertyQuery inBuf, int inSize, out SeekPenalty outBuf, int outSize, out int returned, IntPtr overlapped);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+    [StructLayout(LayoutKind.Sequential)] struct PropertyQuery { public int PropertyId, QueryType; public byte Extra; }
+    [StructLayout(LayoutKind.Sequential)] struct SeekPenalty { public int Version, Size; [MarshalAs(UnmanagedType.U1)] public bool IncursSeekPenalty; }
+
+    static readonly Dictionary<string, bool> cache = new Dictionary<string, bool>();
+
+    public static bool IsSsd(string letter)
+    {
+        lock (cache)
+        {
+            bool v;
+            if (cache.TryGetValue(letter, out v)) return v;
+            v = Query(letter);
+            cache[letter] = v;
+            return v;
+        }
+    }
+
+    // The NTFS master file table's current size (FSCTL_GET_NTFS_VOLUME_DATA), or 0 if unknown. Needs admin.
+    public static long MftSize(string letter)
+    {
+        IntPtr h = CreateFile(@"\\.\" + letter + ":", 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (h == new IntPtr(-1)) return 0;
+        try
+        {
+            var buf = new byte[128];
+            int got;
+            if (!VolumeData(h, 0x00090064, IntPtr.Zero, 0, buf, buf.Length, out got, IntPtr.Zero) || got < 64) return 0;
+            return BitConverter.ToInt64(buf, 56);   // MftValidDataLength
+        }
+        finally { CloseHandle(h); }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
+    static extern bool VolumeData(IntPtr h, uint code, IntPtr inBuf, int inSize, byte[] outBuf, int outSize, out int returned, IntPtr overlapped);
+
+    static bool Query(string letter)
+    {
+        IntPtr h = CreateFile(@"\\.\" + letter + ":", 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (h == new IntPtr(-1)) return false;
+        try
+        {
+            var q = new PropertyQuery { PropertyId = 7, QueryType = 0 };   // StorageDeviceSeekPenaltyProperty
+            SeekPenalty sp;
+            int got;
+            if (!DeviceIoControl(h, 0x2D1400, ref q, Marshal.SizeOf(q), out sp, Marshal.SizeOf(typeof(SeekPenalty)), out got, IntPtr.Zero)) return false;
+            return !sp.IncursSeekPenalty;
+        }
+        finally { CloseHandle(h); }
+    }
+}
+
+// A themed yes/no box, used before anything High risk runs.
+class ConfirmDialog : Form
+{
+    public static bool Ask(IWin32Window owner, string title, string[] lines, string yes)
+    {
+        using (var f = new ConfirmDialog(title, lines, yes)) return f.ShowDialog(owner) == DialogResult.OK;
+    }
+
+    ConfirmDialog(string title, string[] lines, string yes)
+    {
+        Text = "Bosun";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Theme.Surface;
+        Font = Theme.Ui;
+        int w = Theme.S(460), pad = Theme.S(22), y = pad;
+        var head = new Label { Text = title, Font = Theme.TileTitle, ForeColor = Theme.Text, AutoSize = false, Location = new Point(pad, y), Size = new Size(w - pad * 2, Theme.S(28)) };
+        Controls.Add(head);
+        y += Theme.S(38);
+        foreach (string line in lines)
+        {
+            Size s = TextRenderer.MeasureText(line, Theme.Ui, new Size(w - pad * 2, 0), TextFormatFlags.WordBreak);
+            Controls.Add(new Label { Text = line, ForeColor = Theme.Muted, AutoSize = false, Location = new Point(pad, y), Size = new Size(w - pad * 2, s.Height + Theme.S(2)) });
+            y += s.Height + Theme.S(8);
+        }
+        y += Theme.S(10);
+        var ok = new FlatButton { Primary = true, Text = yes, Height = Theme.S(38), DialogResult = DialogResult.OK };
+        ok.Width = TextRenderer.MeasureText(yes, ok.Font).Width + Theme.S(36);
+        var no = new FlatButton { Outline = true, Text = "Cancel", Height = Theme.S(38), Width = Theme.S(100), DialogResult = DialogResult.Cancel };
+        ok.Location = new Point(w - pad - ok.Width, y);
+        no.Location = new Point(ok.Left - Theme.S(10) - no.Width, y);
+        Controls.Add(ok); Controls.Add(no);
+        AcceptButton = no;      // Enter cancels: the safe answer is the default
+        CancelButton = no;
+        ClientSize = new Size(w, y + ok.Height + pad);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        int dark = Theme.Dark ? 1 : 0;
+        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, 4);
+        int cap = Theme.ColorRef(Theme.Surface), text = Theme.ColorRef(Theme.Text);
+        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_CAPTION_COLOR, ref cap, 4);
+        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_TEXT_COLOR, ref text, 4);
+    }
+
+    protected override void OnShown(EventArgs e) { base.OnShown(e); ActiveControl = null; }
+}
+
 // Runs one cleaner: the parts that need no admin here, the admin part in the elevated helper
 // (or here too when Bosun itself runs as administrator).
 static class Runner
@@ -1140,6 +1429,7 @@ class HygienePage : DeckPage
         string sel = Selection();
         if (sel.Length == 0) return;
         if (!surveyOnly && sel != surveyedFor) return;   // survey before scrub
+        if (!surveyOnly && !ConfirmHighRisk()) return;
 
         var chosen = new List<CleanRow>();
         foreach (CleanRow r in rows) if (r.Checked) chosen.Add(r);
@@ -1176,6 +1466,21 @@ class HygienePage : DeckPage
         worker.IsBackground = true;
         worker.SetApartmentState(ApartmentState.STA);   // the UAC prompt for the admin helper
         worker.Start();
+    }
+
+    bool ConfirmHighRisk()
+    {
+        var lines = new List<string>();
+        foreach (CleanRow r in rows)
+        {
+            if (!r.Checked || r.C.Risk != Risk.High) continue;
+            string amount = r.Result != null && r.Result.Bytes > 0 ? " It will write about " + Format.Bytes(r.Result.Bytes) + "." : "";
+            lines.Add(r.C.Name + ": " + r.C.Touches.ToLowerInvariant() + "." + amount);
+            if (r.Result != null) foreach (string n in r.Result.Notes) lines.Add(n);
+        }
+        if (lines.Count == 0) return true;
+        lines.Add("You can stop it at any time; its own files are removed straight away.");
+        return ConfirmDialog.Ask(Host, "Start the deep clean?", lines.ToArray(), "Start");
     }
 
     void Stop()
