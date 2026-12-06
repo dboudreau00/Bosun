@@ -74,6 +74,14 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 
 `Bosun.exe --survey hygiene.temp-files,hygiene.clear-prefetch` prints a survey of the named items without opening the window. It never cleans.
 
+### Rigging
+
+Rigging holds Windows settings and background parts. **Stop recording** lists the settings that keep a record of what you do. Each one shows whether it is recording and has one button. Stopping asks first, and Bosun keeps the values from before (in `HKCU\Software\Bosun\Undo`), so **Turn back on** puts back exactly what was there. Changing these needs admin.
+
+| Setting | What stopping it does |
+| --- | --- |
+| Prefetch and SysMain | Sets `EnablePrefetcher` and `EnableSuperfetch` to 0 and disables the SysMain service, so Windows stops recording which programs start and when. Programs may take a little longer to start. |
+
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 
 ## Keyboard

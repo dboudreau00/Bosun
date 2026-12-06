@@ -1,0 +1,362 @@
+// Rigging deck: the settings and background parts that keep Windows recording or running.
+// "Stop recording" switches: each reads its state as the signed-in user, changes it through the admin
+// helper, and keeps the values from before the change in HKCU\Software\Bosun\Undo so "Turn back on"
+// restores exactly what was there.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+// A Windows setting that records usage. Runs as a Cleaner so the admin helper can carry it:
+// survey = read the state; clean with TurnOn = 0/1 = change it.
+abstract class Switch : Cleaner
+{
+    public override string Group { get { return "Stop recording"; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+    public override bool DefaultOn { get { return false; } }
+
+    public static readonly CleanOption TurnOn = new CleanOption("TurnOn", "Turn on", false);
+    public override CleanOption[] Options { get { return new[] { TurnOn }; } }
+
+    // True while Windows records. Must work without admin.
+    public abstract bool IsOn();
+    // A short line about the current state, or null.
+    public virtual string StateNote() { return null; }
+    // Values saved before turning off (name -> value, "-" = not set). Read without admin.
+    public virtual Dictionary<string, string> Snapshot() { return new Dictionary<string, string>(); }
+    protected abstract void TurnOff(CleanContext ctx, CleanResult r);
+    // saved: the snapshot from before, already checked by Accept; empty means use Windows defaults.
+    protected abstract void TurnBackOn(Dictionary<string, string> saved, CleanContext ctx, CleanResult r);
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (ctx.Survey) { r.Items = IsOn() ? 1 : 0; return; }
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        var saved = new Dictionary<string, string>();
+        foreach (KeyValuePair<string, string> v in ctx.Values) if (Accept(v.Key, v.Value)) saved[v.Key] = v.Value;
+        if (ctx.Option(TurnOn.Key, false)) TurnBackOn(saved, ctx, r);
+        else TurnOff(ctx, r);
+        r.Items = IsOn() ? 1 : 0;
+    }
+
+    protected static int? Dword(string key, string name)
+    {
+        try
+        {
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(key))
+            {
+                object v = k != null ? k.GetValue(name) : null;
+                return v is int ? (int?)(int)v : null;
+            }
+        }
+        catch { return null; }
+    }
+
+    protected static void SetDword(string key, string name, int value)
+    {
+        using (RegistryKey k = Registry.LocalMachine.CreateSubKey(key)) k.SetValue(name, value, RegistryValueKind.DWord);
+    }
+
+    protected static void Restore(string key, string name, string saved, int fallback)
+    {
+        int v;
+        if (saved == "-") { using (RegistryKey k = Registry.LocalMachine.OpenSubKey(key, true)) if (k != null) k.DeleteValue(name, false); }
+        else if (saved != null && int.TryParse(saved, out v)) SetDword(key, name, v);
+        else SetDword(key, name, fallback);
+    }
+
+    protected static string Saved(int? v) { return v.HasValue ? v.Value.ToString() : "-"; }
+
+    // A saved value is only taken back if it is one this switch could have saved.
+    protected static bool InRange(string value, int lo, int hi)
+    {
+        if (value == "-") return true;
+        int v;
+        return int.TryParse(value, out v) && v >= lo && v <= hi && v.ToString() == value;
+    }
+}
+
+static class Switches
+{
+    public static readonly Switch[] All =
+    {
+        new PrefetchSwitch(),
+    };
+
+    public static Switch Find(string id)
+    {
+        foreach (Switch s in All) if (s.Id == id) return s;
+        return null;
+    }
+}
+
+class PrefetchSwitch : Switch
+{
+    const string Key = @"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters";
+    const string SysMain = @"SYSTEM\CurrentControlSet\Services\SysMain";
+
+    public override string Id { get { return "rigging.disable-prefetch"; } }
+    public override string Name { get { return "Prefetch and SysMain"; } }
+    public override string Touches { get { return "Windows records which programs start and when, to load them faster"; } }
+    public override string Warning { get { return "With it off, programs may take a little longer to start."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+    public override string[] Details
+    {
+        get { return new[] { @"HKLM\" + Key + ": EnablePrefetcher, EnableSuperfetch", "SysMain service: start type" }; }
+    }
+
+    public override bool IsOn()
+    {
+        int? p = Dword(Key, "EnablePrefetcher");
+        return !p.HasValue || p.Value != 0;
+    }
+
+    public override string StateNote()
+    {
+        int? start = Dword(SysMain, "Start");
+        return start == 4 ? "SysMain service: disabled" : "SysMain service: " + (start == 3 ? "manual" : "automatic");
+    }
+
+    public override Dictionary<string, string> Snapshot()
+    {
+        return new Dictionary<string, string>
+        {
+            { "EnablePrefetcher", Saved(Dword(Key, "EnablePrefetcher")) },
+            { "EnableSuperfetch", Saved(Dword(Key, "EnableSuperfetch")) },
+            { "SysMainStart", Saved(Dword(SysMain, "Start")) },
+        };
+    }
+
+    public override bool Accept(string key, string value)
+    {
+        if (key == "EnablePrefetcher" || key == "EnableSuperfetch") return InRange(value, 0, 3);
+        if (key == "SysMainStart") return InRange(value, 2, 4);
+        return false;
+    }
+
+    protected override void TurnOff(CleanContext ctx, CleanResult r)
+    {
+        SetDword(Key, "EnablePrefetcher", 0);
+        SetDword(Key, "EnableSuperfetch", 0);
+        string o;
+        Tool.Run("sc.exe", "stop SysMain", 30000, out o);
+        if (Tool.Run("sc.exe", "config SysMain start= disabled", 30000, out o) != 0) r.Note("The SysMain service could not be disabled.");
+    }
+
+    protected override void TurnBackOn(Dictionary<string, string> saved, CleanContext ctx, CleanResult r)
+    {
+        string v;
+        Restore(Key, "EnablePrefetcher", saved.TryGetValue("EnablePrefetcher", out v) ? v : null, 3);
+        if (saved.TryGetValue("EnableSuperfetch", out v)) Restore(Key, "EnableSuperfetch", v, 3);
+        else { using (RegistryKey k = Registry.LocalMachine.OpenSubKey(Key, true)) if (k != null) k.DeleteValue("EnableSuperfetch", false); }
+        string start = saved.TryGetValue("SysMainStart", out v) && v != "-" ? v : "2";
+        string mode = start == "4" ? "disabled" : start == "3" ? "demand" : "auto";
+        string o;
+        if (Tool.Run("sc.exe", "config SysMain start= " + mode, 30000, out o) != 0) r.Note("The SysMain service could not be set back.");
+        if (mode == "auto") Tool.Run("sc.exe", "start SysMain", 30000, out o);
+    }
+}
+
+class RiggingDeck : IDeck
+{
+    public string Id { get { return "rigging"; } }
+    public string Title { get { return "Rigging"; } }
+    public string Glyph { get { return Theme.GlyphRigging; } }
+    public DeckPage CreatePage(MainForm host) { return new RiggingPage(host); }
+
+    public string Status(out bool warm)
+    {
+        warm = false;
+        int on = 0;
+        foreach (Switch s in Switches.All) if (s.IsOn()) on++;
+        return on == 0 ? "Nothing is recording" : on + " of " + Switches.All.Length + " still recording";
+    }
+}
+
+// One switch: name, what it records, its state, and a button that flips it.
+class SwitchRow : Control
+{
+    public readonly Switch S;
+    public readonly FlatButton Button = new FlatButton();
+    public bool On;
+    public string Busy, Message;
+    bool messageBad;
+
+    public SwitchRow(Switch s)
+    {
+        S = s;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Button.Outline = true;
+        Button.Height = Theme.S(34);
+        Controls.Add(Button);
+        Height = Theme.S(108);
+        Read();
+    }
+
+    public void Read()
+    {
+        On = S.IsOn();
+        Button.Text = On ? "Stop recording" : "Turn back on";
+        Button.Width = TextRenderer.MeasureText(Button.Text, Button.Font).Width + Theme.S(32);
+        Button.AccessibleName = Button.Text + ": " + S.Name;
+        LayoutButton();
+        Invalidate();
+    }
+
+    public void SetMessage(string text, bool bad) { Message = text; messageBad = bad; Busy = null; Invalidate(); }
+
+    void LayoutButton() { Button.Location = new Point(Width - Theme.S(30) - Button.Width, Theme.S(16)); }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); LayoutButton(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var card = new RectangleF(Theme.S(14) + 0.5f, Theme.S(3) + 0.5f, Width - Theme.S(28) - 1, Height - Theme.S(6) - 1);
+        Theme.FillRound(g, Theme.Surface, card, Theme.S(8));
+        Theme.DrawRound(g, Theme.Border, card, Theme.S(8), 1f);
+        var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+        var measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+        int x = (int)card.X + Theme.S(16), right = Button.Left - Theme.S(14);
+
+        Size ns = TextRenderer.MeasureText(g, S.Name, Theme.UiSemibold, Size.Empty, measure);
+        TextRenderer.DrawText(g, S.Name, Theme.UiSemibold, new Rectangle(x, (int)card.Y + Theme.S(12), ns.Width + Theme.S(2), Theme.S(22)), Theme.Text, flags | TextFormatFlags.VerticalCenter);
+        string state = Busy ?? (On ? "Recording" : "Stopped");
+        Size ss = TextRenderer.MeasureText(g, state, Theme.SmallSemibold, Size.Empty, measure);
+        var chip = new Rectangle(x + ns.Width + Theme.S(10), (int)card.Y + Theme.S(13), ss.Width + Theme.S(16), Theme.S(20));
+        Theme.FillRound(g, Busy != null ? Theme.ChipBg : On ? Theme.WarmSoft : Theme.OkSoft, chip, chip.Height / 2f);
+        TextRenderer.DrawText(g, state, Theme.SmallSemibold, chip, Busy != null ? Theme.Muted : On ? Theme.WarmText : Theme.OkText,
+            flags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, Theme.GlyphShield, Theme.Icons, new Rectangle(chip.Right + Theme.S(6), chip.Top, Theme.S(20), chip.Height), Theme.Muted,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+
+        int y = (int)card.Y + Theme.S(38);
+        TextRenderer.DrawText(g, S.Touches, Theme.Small, new Rectangle(x, y, right - x, Theme.S(18)), Theme.Muted, flags);
+        y += Theme.S(20);
+        string extra = Message ?? S.StateNote() ?? S.Warning;
+        Color ec = Message != null ? (messageBad ? Theme.Error : Theme.OkText) : S.StateNote() != null ? Theme.Muted : Theme.WarmText;
+        if (extra != null) TextRenderer.DrawText(g, extra, Theme.Small, new Rectangle(x, y, (int)card.Right - x - Theme.S(16), Theme.S(18)), ec, flags);
+        y += Theme.S(20);
+        if (Message == null && S.StateNote() != null && S.Warning != null)
+            TextRenderer.DrawText(g, S.Warning, Theme.Small, new Rectangle(x, y, (int)card.Right - x - Theme.S(16), Theme.S(18)), Theme.WarmText, flags);
+    }
+}
+
+class RiggingPage : DeckPage
+{
+    readonly Panel scroll = new Panel();
+    readonly Label heading = new Label();
+    readonly List<SwitchRow> rows = new List<SwitchRow>();
+    bool busy;
+
+    public RiggingPage(MainForm host) : base(host)
+    {
+        scroll.Dock = DockStyle.Fill;
+        scroll.AutoScroll = true;
+        scroll.Resize += delegate { LayoutRows(); };
+        heading.Text = "Stop recording";
+        heading.Font = Theme.SmallSemibold;
+        heading.TextAlign = ContentAlignment.BottomLeft;
+        scroll.Controls.Add(heading);
+        foreach (Switch s in Switches.All)
+        {
+            var row = new SwitchRow(s);
+            SwitchRow r = row;
+            row.Button.Click += delegate { Flip(r); };
+            rows.Add(row);
+            scroll.Controls.Add(row);
+        }
+        Controls.Add(scroll);
+    }
+
+    public override void FocusFirst() { if (rows.Count > 0) rows[0].Button.Focus(); }
+
+    public override void Reload() { if (!busy) foreach (SwitchRow r in rows) r.Read(); }
+
+    public override void ApplyTheme()
+    {
+        base.ApplyTheme();
+        scroll.BackColor = Theme.Bg;
+        heading.ForeColor = Theme.Muted;
+    }
+
+    public override void ApplyChrome()
+    {
+        if (scroll.IsHandleCreated) Native.SetWindowTheme(scroll.Handle, Theme.Dark ? "DarkMode_Explorer" : "Explorer", null);
+    }
+
+    void LayoutRows()
+    {
+        int y = scroll.AutoScrollPosition.Y + Theme.S(6), w = scroll.ClientSize.Width;
+        heading.SetBounds(Theme.S(16), y, w - Theme.S(32), Theme.S(30));
+        y += Theme.S(34);
+        foreach (SwitchRow r in rows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
+    }
+
+    void Flip(SwitchRow row)
+    {
+        if (busy) return;
+        Switch s = row.S;
+        bool turnOn = !row.On;
+        if (!turnOn)
+        {
+            var lines = new List<string> { s.Touches + "." };
+            if (s.Warning != null) lines.Add(s.Warning);
+            lines.Add("Bosun keeps the current settings, so Turn back on restores them.");
+            if (!ConfirmDialog.Ask(Host, "Stop " + s.Name + "?", lines.ToArray(), "Stop recording")) return;
+        }
+
+        // Values from before, saved here in the owner's own hive, never in the admin copy's.
+        var values = new Dictionary<string, string>();
+        string undoKey = Settings.Key + @"\Undo\" + s.Id;
+        if (turnOn)
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(undoKey))
+                if (k != null) foreach (string n in k.GetValueNames()) { string v = k.GetValue(n) as string; if (v != null) values[n] = v; }
+        }
+        else
+        {
+            try
+            {
+                Dictionary<string, string> snap = s.Snapshot();
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(undoKey))
+                    foreach (KeyValuePair<string, string> v in snap) k.SetValue(v.Key, v.Value, RegistryValueKind.String);
+            }
+            catch { }
+        }
+
+        busy = true;
+        row.Busy = turnOn ? "Turning on..." : "Stopping...";
+        row.Button.Enabled = false;
+        row.Invalidate();
+        var t = new Thread(() =>
+        {
+            var ctx = new CleanContext { Survey = false };
+            ctx.Options[Switch.TurnOn.Key] = turnOn;
+            foreach (KeyValuePair<string, string> v in values) ctx.Values[v.Key] = v.Value;
+            var res = new CleanResult { Id = s.Id };
+            try { Runner.RunOne(s, ctx, res); }
+            catch (Exception ex) { res.Error = ex.Message; }
+            BeginInvoke((Action)(() =>
+            {
+                busy = false;
+                row.Button.Enabled = true;
+                row.Read();
+                if (res.Error != null) row.SetMessage("Failed: " + res.Error, true);
+                else if (res.NeedsAdmin) row.SetMessage(Helper.Declined ? "Admin was declined, so nothing changed." : "This needs admin; nothing changed.", true);
+                else row.SetMessage(res.Notes.Count > 0 ? string.Join(" ", res.Notes.ToArray()) : (row.On ? "Turned back on." : "Stopped. Turn back on restores the earlier settings."), res.Notes.Count > 0);
+            }));
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+}
