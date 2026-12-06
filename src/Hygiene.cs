@@ -108,6 +108,7 @@ static class Cleaners
         new UpdateCacheCleaner(),
         new ComponentStoreCleaner(),
         new UserAssistCleaner(),
+        new RecentDocsCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1454,6 +1455,28 @@ class UserAssistCleaner : Cleaner
             guids = k.GetSubKeyNames();
         }
         foreach (string g in guids) RegClean.ClearKey(Key + "\\" + g + "\\Count", false, ctx, r);
+    }
+}
+
+class RecentDocsCleaner : Cleaner
+{
+    const string Explorer = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
+    public override string Id { get { return "hygiene.recentdocs"; } }
+    public override string Name { get { return "Recent files lists"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "Files and folders recently opened, including in Open and Save dialogs"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details
+    {
+        get { return new[] { @"HKCU\...\Explorer\RecentDocs", @"HKCU\...\Explorer\ComDlg32\OpenSavePidlMRU", @"HKCU\...\Explorer\ComDlg32\LastVisitedPidlMRU" }; }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        RegClean.ClearKey(Explorer + @"\RecentDocs", true, ctx, r);
+        RegClean.ClearKey(Explorer + @"\ComDlg32\OpenSavePidlMRU", true, ctx, r);
+        RegClean.ClearKey(Explorer + @"\ComDlg32\LastVisitedPidlMRU", false, ctx, r);
     }
 }
 
