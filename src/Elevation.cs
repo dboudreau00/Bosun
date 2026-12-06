@@ -36,7 +36,7 @@ static class Elevation
 // Something the elevated copy may run, looked up by id. Cleaners are the first kind.
 static class AdminActions
 {
-    public static Cleaner Find(string id) { return Cleaners.Find(id); }
+    public static Cleaner Find(string id) { return (Cleaner)Cleaners.Find(id) ?? Switches.Find(id); }
 }
 
 static class Helper
@@ -101,7 +101,7 @@ static class Helper
     }
 
     // Runs one action in the elevated copy (its admin part only) and returns the result.
-    public static CleanResult Run(string id, bool survey, Dictionary<string, bool> options, Action<string> progress)
+    public static CleanResult Run(string id, bool survey, Dictionary<string, bool> options, Dictionary<string, string> values, Action<string> progress)
     {
         var r = new CleanResult { Id = id };
         string why = Ensure();
@@ -110,6 +110,9 @@ static class Helper
         {
             var sb = new StringBuilder();
             foreach (KeyValuePair<string, bool> o in options) sb.Append(' ').Append(o.Key).Append('=').Append(o.Value ? '1' : '0');
+            if (values != null)
+                foreach (KeyValuePair<string, string> v in values)
+                    if (v.Key.IndexOfAny(new[] { ' ', '=', '\n' }) < 0 && v.Value.IndexOfAny(new[] { ' ', '\n' }) < 0) sb.Append(' ').Append(v.Key).Append('=').Append(v.Value);
             try
             {
                 lock (writeLock) writer.WriteLine((survey ? "survey " : "clean ") + id + sb);
@@ -208,7 +211,9 @@ static class Helper
                         int eq = parts[i].IndexOf('=');
                         if (eq <= 0) continue;
                         string key = parts[i].Substring(0, eq), val = parts[i].Substring(eq + 1);
-                        foreach (CleanOption o in c.Options) if (o.Key == key && (val == "0" || val == "1")) ctx.Options[key] = val == "1";
+                        bool known = false;
+                        foreach (CleanOption o in c.Options) if (o.Key == key && (val == "0" || val == "1")) { ctx.Options[key] = val == "1"; known = true; }
+                        if (!known && c.Accept(key, val)) ctx.Values[key] = val;
                     }
                     ctx.Progress = text => { try { writer.WriteLine("progress " + B64(text)); } catch { } };
                     current = ctx;

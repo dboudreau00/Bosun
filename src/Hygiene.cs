@@ -31,6 +31,8 @@ class CleanContext
     public bool User = true;         // run the parts that need no admin (and everything under HKCU)
     public bool Admin;               // run the parts that need admin (only in an elevated process)
     public Dictionary<string, bool> Options = new Dictionary<string, bool>();
+    // Non on/off values (for example a setting's earlier value), each checked by the action's Accept.
+    public Dictionary<string, string> Values = new Dictionary<string, string>();
     public volatile bool Cancel;
     public Action<string> Progress;
 
@@ -75,6 +77,8 @@ abstract class Cleaner
     public virtual string Warning { get { return null; } }      // shown under the row, e.g. what is lost
     public virtual CleanOption[] Options { get { return new CleanOption[0]; } }
     public virtual bool DefaultOn { get { return Risk == Risk.Low; } }
+    // Whether a non on/off value is one this action takes. The admin helper drops everything else.
+    public virtual bool Accept(string key, string value) { return false; }
     // Counts (ctx.Survey) or removes. Must honour ctx.User / ctx.Admin and never throw for one bad file.
     public abstract void Run(CleanContext ctx, CleanResult r);
 }
@@ -1010,7 +1014,7 @@ static class Runner
             ctx.Check();
             var opts = new Dictionary<string, bool>();
             foreach (CleanOption o in c.Options) opts[o.Key] = ctx.Option(o.Key, o.Default);
-            res.Add(Helper.Run(c.Id, ctx.Survey, opts, ctx.Progress));
+            res.Add(Helper.Run(c.Id, ctx.Survey, opts, ctx.Values, ctx.Progress));
             if (ctx.Cancel) throw new OperationCanceledException();
         }
     }

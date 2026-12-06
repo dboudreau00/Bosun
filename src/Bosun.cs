@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Bosun")]
 [assembly: AssemblyProduct("Bosun")]
-[assembly: AssemblyVersion("0.0.17.0")]
-[assembly: AssemblyFileVersion("0.0.17.0")]
+[assembly: AssemblyVersion("0.0.18.0")]
+[assembly: AssemblyFileVersion("0.0.18.0")]
 
 static class Native
 {
@@ -239,6 +239,7 @@ static class Theme
     public const string GlyphBack = "\uE72B";
     public const string GlyphDisplay = "\uE7F4";
     public const string GlyphHygiene = "\uEA99";
+    public const string GlyphRigging = "\uE713";
     public const string GlyphShield = "\uEA18";
     public const string GlyphCheck = "\uE73E";
     public const string GlyphUp = "\uE70E";
