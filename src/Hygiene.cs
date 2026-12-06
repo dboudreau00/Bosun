@@ -87,6 +87,7 @@ static class Cleaners
         new PrefetchCleaner(),
         new RecentItemsCleaner(),
         new ClipboardCleaner(),
+        new DnsCacheCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -496,6 +497,66 @@ class ClipboardCleaner : Cleaner
             }
             catch (Exception ex) { r.Note("The history could not be cleared (" + ex.GetType().Name + ")."); }
         }
+    }
+}
+
+// Runs a Windows tool from System32 with no window and returns its exit code and output.
+static class Tool
+{
+    public static int Run(string exe, string args, int timeoutMs, out string output)
+    {
+        output = "";
+        string path = Path.Combine(Environment.SystemDirectory, exe);
+        if (!File.Exists(path)) { output = exe + " was not found."; return -1; }
+        var psi = new System.Diagnostics.ProcessStartInfo(path, args)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        try
+        {
+            using (var p = System.Diagnostics.Process.Start(psi))
+            {
+                var err = p.StandardError.ReadToEndAsync();
+                string o = p.StandardOutput.ReadToEnd();
+                if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } output = exe + " did not finish."; return -1; }
+                output = o + err.Result;
+                return p.ExitCode;
+            }
+        }
+        catch (Exception ex) { output = ex.Message; return -1; }
+    }
+}
+
+class DnsCacheCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.dns"; } }
+    public override string Name { get { return "DNS cache"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "The list of web and network names this PC looked up recently"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details { get { return new[] { "ipconfig /flushdns. Windows looks names up again as they are needed." }; } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        string output;
+        if (ctx.Survey)
+        {
+            // Each cached name is followed by a line of dashes, whatever the display language.
+            if (Tool.Run("ipconfig.exe", "/displaydns", 30000, out output) != 0)
+            {
+                // Some Windows builds only list the cache for administrators; flushing it needs no admin.
+                r.Items = 1;
+                r.Note("Windows only lists the cache to administrators here, so it is counted as one item.");
+                return;
+            }
+            foreach (string line in output.Split('\n'))
+                if (line.Trim().Length >= 20 && line.Trim().TrimStart('-').Length == 0) r.Items++;
+            return;
+        }
+        if (Tool.Run("ipconfig.exe", "/flushdns", 30000, out output) == 0) r.Items++;
+        else r.Error = "ipconfig /flushdns failed.";
     }
 }
 
