@@ -64,6 +64,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Recent items and jump lists | The shortcuts in `%APPDATA%\Microsoft\Windows\Recent` (including the jump lists in Start and the taskbar) and Office's recent list. Items pinned to a jump list go too, which is why it is Medium and off by default. Settings and saved sign-ins are not touched. |
 | Clipboard | Whatever is copied now, and the Win+V clipboard history when it is turned on. Windows keeps pinned history items. |
 | DNS cache | The names of sites and servers this PC looked up recently (`ipconfig /flushdns`). The survey shows how many are cached. |
+| Folder history (ShellBags) | The `Bags` and `BagMRU` keys under `HKCU` where Explorer remembers every folder you opened, including on USB and network drives that are long gone. Explorer also forgets each folder's view settings, so it is Medium and off by default. It fully takes effect after you sign out. |
 
 **Admin rights.** Bosun itself runs as you. The first time a survey or clean includes a part that needs admin, Windows asks once (UAC), and Bosun starts a second copy of itself with admin rights for the rest of the session. That copy only accepts the names of Bosun's own built-in items over a private channel, never paths or commands, and it closes when Bosun closes. If you say no, the parts that need admin are skipped and the rest still runs.
 

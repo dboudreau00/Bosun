@@ -88,6 +88,7 @@ static class Cleaners
         new RecentItemsCleaner(),
         new ClipboardCleaner(),
         new DnsCacheCleaner(),
+        new ShellbagsCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -557,6 +558,94 @@ class DnsCacheCleaner : Cleaner
         }
         if (Tool.Run("ipconfig.exe", "/flushdns", 30000, out output) == 0) r.Items++;
         else r.Error = "ipconfig /flushdns failed.";
+    }
+}
+
+// Registry traces under HKCU. Always the signed-in user's own hive (these never run in the admin helper).
+static class RegClean
+{
+    // Removes a whole key and everything under it. Counts the key and its sub-keys.
+    public static void DeleteTree(string path, CleanContext ctx, CleanResult r)
+    {
+        int n;
+        using (RegistryKey k = Registry.CurrentUser.OpenSubKey(path))
+        {
+            if (k == null) return;
+            n = 1 + CountSubKeys(k);
+        }
+        if (ctx.Survey) { r.Items += n; return; }
+        try { Registry.CurrentUser.DeleteSubKeyTree(path, false); r.Items += n; }
+        catch { r.Skipped++; }
+    }
+
+    // Removes every value in a key (and, with subKeys, every key under it), keeping the key itself.
+    public static void ClearKey(string path, bool subKeys, CleanContext ctx, CleanResult r)
+    {
+        using (RegistryKey k = Registry.CurrentUser.OpenSubKey(path, !ctx.Survey))
+        {
+            if (k == null) return;
+            foreach (string v in k.GetValueNames())
+            {
+                if (ctx.Survey) { r.Items++; continue; }
+                try { k.DeleteValue(v, false); r.Items++; } catch { r.Skipped++; }
+            }
+            if (!subKeys) return;
+            foreach (string s in k.GetSubKeyNames())
+            {
+                int n;
+                using (RegistryKey sk = k.OpenSubKey(s)) n = sk == null ? 0 : 1 + CountSubKeys(sk);
+                if (ctx.Survey) { r.Items += n; continue; }
+                try { k.DeleteSubKeyTree(s, false); r.Items += n; } catch { r.Skipped++; }
+            }
+        }
+    }
+
+    static int CountSubKeys(RegistryKey k)
+    {
+        int n = 0;
+        foreach (string s in k.GetSubKeyNames())
+        {
+            try { using (RegistryKey sk = k.OpenSubKey(s)) if (sk != null) n += 1 + CountSubKeys(sk); }
+            catch { n++; }
+        }
+        return n;
+    }
+}
+
+class ShellbagsCleaner : Cleaner
+{
+    static readonly string[] Trees =
+    {
+        @"Software\Microsoft\Windows\Shell\Bags",
+        @"Software\Microsoft\Windows\Shell\BagMRU",
+        @"Software\Microsoft\Windows\ShellNoRoam\Bags",
+        @"Software\Microsoft\Windows\ShellNoRoam\BagMRU",
+        @"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags",
+        @"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\BagMRU",
+    };
+
+    public override string Id { get { return "hygiene.shellbags"; } }
+    public override string Name { get { return "Folder history (ShellBags)"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "Explorer's record of every folder you opened, even on drives that are gone"; } }
+    public override string Warning { get { return "Explorer forgets each folder's view settings. Fully applied after you sign out."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+    public override string[] Details
+    {
+        get
+        {
+            var d = new List<string>();
+            foreach (string t in Trees) d.Add(@"HKCU\" + t);
+            return d.ToArray();
+        }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        ctx.Report("Folder history");
+        foreach (string t in Trees) { ctx.Check(); RegClean.DeleteTree(t, ctx, r); }
+        if (!ctx.Survey && r.Items > 0) r.Note("Explorer may write some entries back until you sign out.");
     }
 }
 
