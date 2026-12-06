@@ -90,6 +90,7 @@ static class Cleaners
         new DnsCacheCleaner(),
         new ShellbagsCleaner(),
         new RunHistoryCleaner(),
+        new SearchHistoryCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -664,6 +665,25 @@ class RunHistoryCleaner : Cleaner
     {
         if (!ctx.User) return;
         RegClean.ClearKey(Key, false, ctx, r);
+    }
+}
+
+class SearchHistoryCleaner : Cleaner
+{
+    const string WordWheel = @"Software\Microsoft\Windows\CurrentVersion\Explorer\WordWheelQuery";
+    const string TypedPaths = @"Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths";
+    public override string Id { get { return "hygiene.search-history"; } }
+    public override string Name { get { return "Explorer search and address history"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "Searches typed into File Explorer, and paths typed into its address bar"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details { get { return new[] { @"HKCU\" + WordWheel, @"HKCU\" + TypedPaths }; } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        RegClean.ClearKey(WordWheel, true, ctx, r);
+        RegClean.ClearKey(TypedPaths, false, ctx, r);
     }
 }
 
