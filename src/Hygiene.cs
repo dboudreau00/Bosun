@@ -89,6 +89,7 @@ static class Cleaners
         new ClipboardCleaner(),
         new DnsCacheCleaner(),
         new ShellbagsCleaner(),
+        new RunHistoryCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -646,6 +647,23 @@ class ShellbagsCleaner : Cleaner
         ctx.Report("Folder history");
         foreach (string t in Trees) { ctx.Check(); RegClean.DeleteTree(t, ctx, r); }
         if (!ctx.Survey && r.Items > 0) r.Note("Explorer may write some entries back until you sign out.");
+    }
+}
+
+class RunHistoryCleaner : Cleaner
+{
+    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU";
+    public override string Id { get { return "hygiene.run-history"; } }
+    public override string Name { get { return "Run box history"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "Commands typed into Win+R"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details { get { return new[] { @"HKCU\" + Key }; } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        RegClean.ClearKey(Key, false, ctx, r);
     }
 }
 
