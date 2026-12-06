@@ -365,6 +365,9 @@ class RiggingPage : DeckPage
     readonly List<StartupRow> startRows = new List<StartupRow>();
     string startKeys = "";
     bool busy;
+    string changing;
+
+    public override string BusyWith { get { return changing; } }
 
     public RiggingPage(MainForm host) : base(host)
     {
@@ -469,15 +472,15 @@ class RiggingPage : DeckPage
             if (ed.ShowDialog(Host) != DialogResult.OK) return;
             s = ed.Result;
         }
-        busy = true;
+        busy = true; changing = "A schedule is being saved."; Changed();
         newSched.Enabled = false;
         newSched.Text = "Saving...";
         var t = new Thread(() =>
         {
             string why = ScheduleTask.Do("save", s);
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
-                busy = false;
+                busy = false; changing = null; Changed();
                 newSched.Enabled = true;
                 newSched.Text = "New schedule";
                 if (why != null) { ConfirmDialog.Ask(Host, "The schedule was not saved", new[] { why }, "OK"); return; }
@@ -497,7 +500,7 @@ class RiggingPage : DeckPage
     void ScheduleOp(ScheduleRow row, string op)
     {
         if (busy) return;
-        busy = true;
+        busy = true; changing = "A schedule is being changed."; Changed();
         row.Message = op == "run" ? "Starting..." : "Deleting...";
         row.MessageBad = false;
         row.Invalidate();
@@ -505,9 +508,9 @@ class RiggingPage : DeckPage
         var t = new Thread(() =>
         {
             string why = ScheduleTask.Do(op, s);
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
-                busy = false;
+                busy = false; changing = null; Changed();
                 if (op == "delete" && (why == null || why.Contains("cannot find")))
                 {
                     List<Schedule> all = Schedules.Load();
@@ -548,7 +551,7 @@ class RiggingPage : DeckPage
             var data = new List<GlanceLine>();
             string error = null;
             try { data = g.Read(); } catch (Exception ex) { error = ex.Message; }
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
                 busy = false;
                 g.Show.Enabled = true;
@@ -576,7 +579,7 @@ class RiggingPage : DeckPage
             var res = new CleanResult { Id = "rigging.startup-impact" };
             try { Runner.RunOne(new StartupDelays(), ctx, res); }
             catch (Exception ex) { res.Error = ex.Message; }
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
                 busy = false;
                 delays.Enabled = true;
@@ -629,7 +632,7 @@ class RiggingPage : DeckPage
             startKeys = "";
             return;
         }
-        busy = true;
+        busy = true; changing = "A startup entry is being changed."; Changed();
         row.Button.Enabled = false;
         var t = new Thread(() =>
         {
@@ -639,9 +642,9 @@ class RiggingPage : DeckPage
             var res = new CleanResult { Id = "rigging.startup-machine" };
             try { Runner.RunOne(new StartupMachineSwitch(), ctx, res); }
             catch (Exception ex) { res.Error = ex.Message; }
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
-                busy = false;
+                busy = false; changing = null; Changed();
                 row.Button.Enabled = true;
                 if (res.Error != null) { row.Message = "Failed: " + res.Error; row.MessageBad = true; }
                 else if (res.NeedsAdmin) { row.Message = Helper.Declined ? "Admin was declined, so nothing changed." : "This needs admin; nothing changed."; row.MessageBad = true; }
@@ -740,7 +743,7 @@ class RiggingPage : DeckPage
             catch { }
         }
 
-        busy = true;
+        busy = true; changing = "A setting is being changed."; Changed();
         row.Busy = turnOn ? "Turning on..." : "Stopping...";
         row.Button.Enabled = false;
         row.Invalidate();
@@ -752,9 +755,9 @@ class RiggingPage : DeckPage
             var res = new CleanResult { Id = s.Id };
             try { Runner.RunOne(s, ctx, res); }
             catch (Exception ex) { res.Error = ex.Message; }
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
-                busy = false;
+                busy = false; changing = null; Changed();
                 row.Button.Enabled = true;
                 row.Read();
                 Logbook.Write(s.Id, res.Error != null ? "failed" : res.NeedsAdmin ? "skipped (admin)" : row.On ? "on" : "stopped");

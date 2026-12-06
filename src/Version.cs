@@ -2,10 +2,10 @@
 
 using System.Reflection;
 
-[assembly: AssemblyVersion("0.0.49.0")]
-[assembly: AssemblyFileVersion("0.0.49.0")]
+[assembly: AssemblyVersion("0.0.50.0")]
+[assembly: AssemblyFileVersion("0.0.50.0")]
 
 static class BosunVersion
 {
-    public const string Text = "0.0.49";
+    public const string Text = "0.0.50";
 }
