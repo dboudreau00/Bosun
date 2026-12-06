@@ -99,7 +99,7 @@ Rigging holds Windows settings and background parts. **Stop recording** lists th
 | Fast Startup | Sets `HiberbootEnabled` to 0, so shutting down no longer saves the running session to disk and every start is a clean cold boot. It has no effect while hibernation is off. |
 | Hibernation | Runs `powercfg /hibernate off`, which removes `hiberfil.sys` (a copy of memory, often several GB) and also turns off Fast Startup. Turning it back on runs `powercfg /hibernate on`. |
 
-**Starts with Windows** lists what starts when you sign in: the `Run` entries for your account and for all users (64- and 32-bit), and the Startup folders. Each row shows the program and its publisher, whether it is on, and a button to turn it off or on. Bosun uses the same on/off flags as Task Manager's Startup apps page (`StartupApproved`), so it never deletes an entry and both tools always agree. Entries for all users need admin.
+**Starts with Windows** lists what starts when you sign in: the `Run` entries for your account and for all users (64- and 32-bit), and the Startup folders. Each row shows the program and its publisher, whether it is on, and a button to turn it off or on. Bosun uses the same on/off flags as Task Manager's Startup apps page (`StartupApproved`), so it never deletes an entry and both tools always agree. Entries for all users need admin. **Show startup delays** reads Windows' own record of programs that slowed the boot (the Diagnostics-Performance log, which needs admin) and adds the last delay to each matching row.
 
 ### Anchors
 

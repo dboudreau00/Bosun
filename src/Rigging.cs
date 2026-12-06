@@ -356,6 +356,8 @@ class RiggingPage : DeckPage
     readonly Label heading = new Label();
     readonly List<SwitchRow> rows = new List<SwitchRow>();
     readonly Label startHeading = new Label();
+    readonly FlatButton delays = new FlatButton();
+    Dictionary<string, string> delayText;
     readonly List<StartupRow> startRows = new List<StartupRow>();
     string startKeys = "";
     bool busy;
@@ -381,6 +383,14 @@ class RiggingPage : DeckPage
         startHeading.Font = Theme.SmallSemibold;
         startHeading.TextAlign = ContentAlignment.BottomLeft;
         scroll.Controls.Add(startHeading);
+        delays.Outline = true;
+        delays.Text = "Show startup delays";
+        delays.Font = Theme.Small;
+        delays.Height = Theme.S(28);
+        delays.Width = TextRenderer.MeasureText(delays.Text, delays.Font).Width + Theme.S(26);
+        delays.Click += delegate { ReadDelays(); };
+        host.Tips.SetToolTip(delays, "How much each program slowed the last starts, from Windows' own records (needs admin)");
+        scroll.Controls.Add(delays);
         BuildStartup();
         Controls.Add(scroll);
     }
@@ -399,11 +409,58 @@ class RiggingPage : DeckPage
         {
             var row = new StartupRow(it);
             StartupRow r = row;
+            string d;
+            if (delayText != null && delayText.TryGetValue(it.Program ?? "", out d)) row.Delay = d;
             row.Button.Click += delegate { FlipStartup(r); };
             startRows.Add(row);
             scroll.Controls.Add(row);
         }
         LayoutRows();
+    }
+
+    // Fills each row's delay from the Diagnostics-Performance log, read through the admin helper.
+    void ReadDelays()
+    {
+        if (busy) return;
+        busy = true;
+        delays.Enabled = false;
+        var t = new Thread(() =>
+        {
+            var ctx = new CleanContext { Survey = true };
+            var res = new CleanResult { Id = "rigging.startup-impact" };
+            try { Runner.RunOne(new StartupDelays(), ctx, res); }
+            catch (Exception ex) { res.Error = ex.Message; }
+            BeginInvoke((Action)(() =>
+            {
+                busy = false;
+                delays.Enabled = true;
+                if (res.Error != null || res.NeedsAdmin)
+                {
+                    delays.Text = res.NeedsAdmin ? "Needs admin" : "Could not read";
+                    return;
+                }
+                delayText = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string n in res.Notes)
+                {
+                    string[] p = n.Split('|');
+                    long total, slow;
+                    if (p.Length < 4 || !long.TryParse(p[1], out total) || !long.TryParse(p[2], out slow)) continue;
+                    delayText[p[0]] = "slowed a start by " + (slow / 1000.0).ToString("0.0") + " s (" + p[3] + ")";
+                }
+                int matched = 0;
+                foreach (StartupRow r in startRows)
+                {
+                    string d;
+                    r.Delay = delayText.TryGetValue(r.Item.Program ?? "", out d) ? d : null;
+                    if (r.Delay != null) matched++;
+                    r.Invalidate();
+                }
+                delays.Text = matched == 0 ? "No delays recorded" : matched + " slowed the boot";
+            }));
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
     }
 
     void FlipStartup(StartupRow row)
@@ -482,7 +539,8 @@ class RiggingPage : DeckPage
         y += Theme.S(34);
         foreach (SwitchRow r in rows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
         y += Theme.S(8);
-        startHeading.SetBounds(Theme.S(16), y, w - Theme.S(32), Theme.S(30));
+        startHeading.SetBounds(Theme.S(16), y, w - Theme.S(48) - delays.Width, Theme.S(30));
+        delays.Location = new Point(w - Theme.S(30) - delays.Width, y + Theme.S(4));
         startHeading.Text = "Starts with Windows" + (startRows.Count > 0 ? " (" + startRows.Count + ")" : ": nothing");
         y += Theme.S(34);
         foreach (StartupRow r in startRows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
