@@ -358,6 +358,7 @@ class RiggingPage : DeckPage
     readonly Label startHeading = new Label();
     readonly FlatButton delays = new FlatButton();
     Dictionary<string, string> delayText;
+    readonly List<GlanceSection> glances = new List<GlanceSection>();
     readonly List<StartupRow> startRows = new List<StartupRow>();
     string startKeys = "";
     bool busy;
@@ -391,6 +392,8 @@ class RiggingPage : DeckPage
         delays.Click += delegate { ReadDelays(); };
         host.Tips.SetToolTip(delays, "How much each program slowed the last starts, from Windows' own records (needs admin)");
         scroll.Controls.Add(delays);
+        AddGlance(new GlanceSection("Services that start automatically", "none besides Windows' own", Glances.Services, host.Tips,
+            "Services set to start automatically that are not Microsoft's. Read only."));
         BuildStartup();
         Controls.Add(scroll);
     }
@@ -416,6 +419,43 @@ class RiggingPage : DeckPage
             scroll.Controls.Add(row);
         }
         LayoutRows();
+    }
+
+    void AddGlance(GlanceSection g)
+    {
+        glances.Add(g);
+        scroll.Controls.Add(g.Heading);
+        scroll.Controls.Add(g.Show);
+        GlanceSection sec = g;
+        g.Show.Click += delegate { LoadGlance(sec); };
+    }
+
+    void LoadGlance(GlanceSection g)
+    {
+        if (busy) return;
+        busy = true;
+        g.Show.Enabled = false;
+        g.Show.Text = "Reading...";
+        var t = new Thread(() =>
+        {
+            // Lines are read here, off the UI thread; rows are controls, so they are made on it.
+            var data = new List<GlanceLine>();
+            string error = null;
+            try { data = g.Read(); } catch (Exception ex) { error = ex.Message; }
+            BeginInvoke((Action)(() =>
+            {
+                busy = false;
+                g.Show.Enabled = true;
+                foreach (GlanceRow r in g.Rows) { scroll.Controls.Remove(r); r.Dispose(); }
+                g.Rows.Clear();
+                foreach (GlanceLine l in data) { var r = new GlanceRow(l); g.Rows.Add(r); scroll.Controls.Add(r); }
+                g.SetCount(data.Count, error);
+                LayoutRows();
+            }));
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
     }
 
     // Fills each row's delay from the Diagnostics-Performance log, read through the admin helper.
@@ -525,6 +565,7 @@ class RiggingPage : DeckPage
         scroll.BackColor = Theme.Bg;
         heading.ForeColor = Theme.Muted;
         startHeading.ForeColor = Theme.Muted;
+        foreach (GlanceSection g in glances) g.Heading.ForeColor = Theme.Muted;
     }
 
     public override void ApplyChrome()
@@ -544,6 +585,14 @@ class RiggingPage : DeckPage
         startHeading.Text = "Starts with Windows" + (startRows.Count > 0 ? " (" + startRows.Count + ")" : ": nothing");
         y += Theme.S(34);
         foreach (StartupRow r in startRows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
+        foreach (GlanceSection g in glances)
+        {
+            y += Theme.S(8);
+            g.Heading.SetBounds(Theme.S(16), y, w - Theme.S(48) - g.Show.Width, Theme.S(30));
+            g.Show.Location = new Point(w - Theme.S(30) - g.Show.Width, y + Theme.S(4));
+            y += Theme.S(34);
+            foreach (GlanceRow r in g.Rows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
+        }
     }
 
     void Flip(SwitchRow row)

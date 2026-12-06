@@ -101,6 +101,10 @@ Rigging holds Windows settings and background parts. **Stop recording** lists th
 
 **Starts with Windows** lists what starts when you sign in: the `Run` entries for your account and for all users (64- and 32-bit), and the Startup folders. Each row shows the program and its publisher, whether it is on, and a button to turn it off or on. Bosun uses the same on/off flags as Task Manager's Startup apps page (`StartupApproved`), so it never deletes an entry and both tools always agree. Entries for all users need admin. **Show startup delays** reads Windows' own record of programs that slowed the boot (the Diagnostics-Performance log, which needs admin) and adds the last delay to each matching row.
 
+Below that are read-only lists, each filled when you click **Show**:
+
+- **Services that start automatically**: services set to Automatic that are not Microsoft's, with their publisher, program and whether they are running. A service with no publisher is tagged in orange.
+
 ### Anchors
 
 Anchors makes System Restore points, so a change can be undone from Windows' own **System Restore**. **Make a restore point** creates one (needs admin). Hygiene has a **Make a restore point first** box, ticked by default whenever a Medium or High item is selected.
