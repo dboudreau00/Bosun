@@ -42,7 +42,7 @@ The map under **Move to** shows your monitors as they are arranged in Windows di
 
 **Identify** (or **Ctrl+I**) shows a large label on each monitor for a moment: **Main** on the main display and the number on the others, the same labels the map uses.
 
-**Layouts** saves where every window is under a name (for example Docked or Laptop only) and puts them back later: each saved window goes to the open window of the same program and title, or failing that the same program, with its size and whether it was maximized or minimized. Layouts are kept in `%LOCALAPPDATA%Bosunlayouts.json`, which exists only once you save one.
+**Layouts** saves where every window is under a name (for example Docked or Laptop only) and puts them back later: each saved window goes to the open window of the same program and title, or failing that the same program, with its size and whether it was maximized or minimized. Layouts are kept in `%LOCALAPPDATA%\Bosun\layouts.json`, which exists only once you save one.
 
 Search matches the window title and the program name.
 
