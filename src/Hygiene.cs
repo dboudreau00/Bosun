@@ -99,6 +99,7 @@ static class Cleaners
         new ShredCleaner(),
         new RecycleBinCleaner(),
         new ThumbnailCacheCleaner(),
+        new CrashDumpsCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -297,6 +298,23 @@ static class FileClean
                 if (done == 1) { r.Items++; r.Bytes += size; } else if (done == 0) r.Skipped++;
             }
         }
+    }
+
+    // Deletes one named file. Its folder is resolved to its real path and the file must still be in it.
+    public static void DeleteOne(string file, CleanContext ctx, CleanResult r)
+    {
+        try
+        {
+            if (!File.Exists(file)) return;
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return;
+            string dir = RealPath(Path.GetDirectoryName(file), true);
+            if (dir == null) return;
+            long size = new FileInfo(file).Length;
+            if (ctx.Survey) { r.Items++; r.Bytes += size; return; }
+            int done = Delete(file, dir.TrimEnd('\\'));
+            if (done == 1) { r.Items++; r.Bytes += size; } else if (done == 0) r.Skipped++;
+        }
+        catch { r.Skipped++; }
     }
 
     static bool Newer(FileSystemInfo e, DateTime cutoff)
@@ -1067,6 +1085,34 @@ class ThumbnailCacheCleaner : Cleaner
         if (!ctx.User || !Directory.Exists(Dir)) return;
         FileClean.DeleteTopFiles(Dir, new[] { "thumbcache_*.db", "iconcache_*.db" }, ctx, r);
         if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " in use by Explorer and will be left until you sign out.");
+    }
+}
+
+class CrashDumpsCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.crash-dumps"; } }
+    public override string Name { get { return "Crash dumps"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Memory dumps saved when programs or Windows crashed"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override AdminNeed Admin { get { return AdminNeed.Part; } }
+    static string Win { get { return Environment.GetFolderPath(Environment.SpecialFolder.Windows); } }
+    public override string[] Details
+    {
+        get { return new[] { @"%LOCALAPPDATA%\CrashDumps", @"%WINDIR%\Minidump\*.dmp (needs admin)", @"%WINDIR%\MEMORY.DMP (needs admin)" }; }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (ctx.User)
+        {
+            string user = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CrashDumps");
+            if (Directory.Exists(user)) FileClean.ClearContents(user, ctx, r, null);
+        }
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        string mini = Path.Combine(Win, "Minidump");
+        if (Directory.Exists(mini)) FileClean.DeleteTopFiles(mini, new[] { "*.dmp" }, ctx, r);
+        FileClean.DeleteOne(Path.Combine(Win, "MEMORY.DMP"), ctx, r);
     }
 }
 
