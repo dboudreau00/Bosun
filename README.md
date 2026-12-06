@@ -120,7 +120,7 @@ Anchors makes System Restore points, so a change can be undone from Windows' own
 
 ### Hull
 
-Hull is about the disks. **Drives** shows one bar per drive with its free space, size, file system and whether it is an SSD or a hard disk; the bar turns orange below 10% free. The Home tile shows the system drive's free space.
+Hull is about the disks. **Drives** shows one bar per drive with its free space, size, file system and whether it is an SSD or a hard disk; the bar turns orange below 10% free. **Optimize** on a drive runs Windows' own `defrag`: a retrim (`/L`) on an SSD, or `/O` on a hard disk (needs admin). The Home tile shows the system drive's free space.
 
 **Disk health** lists each physical disk (model, NVMe/SATA/USB, SSD or hard disk, size) with the health Windows reports for it. **Show wear and temperature** reads the disks' reliability counters (needs admin): how worn an SSD is, its temperature, hours powered on and any unrecoverable read errors. Some disks, especially USB and virtual ones, report none.
 

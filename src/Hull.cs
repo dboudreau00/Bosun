@@ -34,6 +34,9 @@ class DriveBar : Control
 {
     public readonly DriveInfo Drive;
     public readonly FlatButton Button = new FlatButton();
+    public string Note;
+    public bool NoteBad;
+    public readonly bool Ssd;
     readonly string kind;
 
     public DriveBar(DriveInfo d)
@@ -42,7 +45,7 @@ class DriveBar : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         Height = Theme.S(76);
         string type = d.DriveType == DriveType.Removable ? "removable" : d.DriveType == DriveType.Network ? "network" : null;
-        if (d.DriveType == DriveType.Fixed) type = Disk.IsSsd(d.Name.Substring(0, 1)) ? "SSD" : "hard disk";
+        if (d.DriveType == DriveType.Fixed) { Ssd = Disk.IsSsd(d.Name.Substring(0, 1)); type = Ssd ? "SSD" : "hard disk"; }
         string fs = "";
         try { fs = d.DriveFormat; } catch { }
         kind = type + (fs.Length > 0 ? ", " + fs : "");
@@ -76,7 +79,8 @@ class DriveBar : Control
         string name = Drive.Name.TrimEnd('\\') + (label.Length > 0 ? "  " + label : "");
         TextRenderer.DrawText(g, name, Theme.UiSemibold, new Rectangle(x, (int)card.Y + Theme.S(9), Math.Max(10, right - x), Theme.S(22)), Theme.Text, flags | TextFormatFlags.VerticalCenter);
         string sizes = total > 0 ? Format.Bytes(free) + " free of " + Format.Bytes(total) + "  \u00B7  " + kind : kind;
-        TextRenderer.DrawText(g, sizes, Theme.Small, new Rectangle(x, (int)card.Y + Theme.S(31), Math.Max(10, right - x), Theme.S(18)), Theme.Muted, flags);
+        if (Note != null) sizes = Note;
+        TextRenderer.DrawText(g, sizes, Theme.Small, new Rectangle(x, (int)card.Y + Theme.S(31), Math.Max(10, right - x), Theme.S(18)), Note != null ? (NoteBad ? Theme.Error : Theme.OkText) : Theme.Muted, flags);
 
         var bar = new RectangleF(x, card.Bottom - Theme.S(16), card.Right - Theme.S(16) - x, Theme.S(6));
         Theme.FillRound(g, Theme.ChipBg, bar, bar.Height / 2);
@@ -277,6 +281,39 @@ class FolderRow : Control
     }
 }
 
+// Optimizes a drive with Windows' own defrag: retrim (/L) on an SSD, defragment (/O picks the right
+// kind) on a hard disk. Needs admin. The drive comes as a value that must be a fixed NTFS drive letter.
+class DriveOptimize : Cleaner
+{
+    public override string Id { get { return "hull.retrim"; } }
+    public override string Name { get { return "Optimize drive"; } }
+    public override string Group { get { return "Hull"; } }
+    public override string Touches { get { return "Retrims an SSD or defragments a hard disk"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+
+    public override bool Accept(string key, string value)
+    {
+        if (key != "Drive" || value == null || value.Length != 1 || !char.IsLetter(value[0])) return false;
+        foreach (DriveInfo d in ShredCleaner.Drives()) if (d.Name.StartsWith(value, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (ctx.Survey) return;
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        string l;
+        if (!ctx.Values.TryGetValue("Drive", out l) || !Accept("Drive", l)) { r.Error = "That drive cannot be optimized."; return; }
+        bool ssd = Disk.IsSsd(l);
+        ctx.Report((ssd ? "Retrimming " : "Optimizing ") + l + ":");
+        string o;
+        int code = Tool.Run("defrag.exe", l + ": " + (ssd ? "/L" : "/O"), 6 * 3600000, out o);
+        if (code == 0) { r.Items = 1; r.Note(ssd ? "Retrimmed." : "Optimized."); }
+        else r.Error = "defrag stopped with code " + code + ".";
+    }
+}
+
 // Windows' own big files at the drive roots, measured without opening them.
 static class SystemFiles
 {
@@ -334,10 +371,22 @@ class HullPage : DeckPage
         scroll.Resize += delegate { LayoutAll(); };
         drivesHeading.Text = "Drives";
         Heading(drivesHeading);
+        var optimizable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (DriveInfo d in ShredCleaner.Drives()) optimizable.Add(d.Name);
         foreach (DriveInfo d in DriveInfo.GetDrives())
         {
             try { if (!d.IsReady || d.DriveType == DriveType.CDRom) continue; } catch { continue; }
             var bar = new DriveBar(d);
+            if (optimizable.Contains(d.Name))
+            {
+                bar.Button.Text = "Optimize";
+                bar.Button.Font = Theme.Small;
+                bar.Button.Width = Theme.S(84);
+                bar.Button.Visible = true;
+                DriveBar target = bar;
+                bar.Button.Click += delegate { Optimize(target); };
+                host.Tips.SetToolTip(bar.Button, bar.Ssd ? "Retrim this SSD with Windows' defrag /L (needs admin)" : "Optimize this hard disk with Windows' defrag /O (needs admin)");
+            }
             bars.Add(bar);
             scroll.Controls.Add(bar);
         }
@@ -411,6 +460,38 @@ class HullPage : DeckPage
     }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); LoadHealth(); }
+
+    void Optimize(DriveBar bar)
+    {
+        if (busy) return;
+        busy = true;
+        bar.Button.Enabled = false;
+        string letter = bar.Drive.Name.Substring(0, 1);
+        bar.Note = (bar.Ssd ? "Retrimming " : "Optimizing ") + letter + ":...";
+        bar.NoteBad = false;
+        bar.Invalidate();
+        var t = new Thread(() =>
+        {
+            var ctx = new CleanContext { Survey = false };
+            ctx.Values["Drive"] = letter;
+            var res = new CleanResult { Id = "hull.retrim" };
+            try { Runner.RunOne(new DriveOptimize(), ctx, res); }
+            catch (Exception ex) { res.Error = ex.Message; }
+            BeginInvoke((Action)(() =>
+            {
+                busy = false;
+                bar.Button.Enabled = true;
+                if (res.NeedsAdmin) { bar.Note = Helper.Declined ? "Admin was declined, so nothing ran." : "Optimizing needs admin."; bar.NoteBad = true; }
+                else if (res.Error != null) { bar.Note = res.Error; bar.NoteBad = true; }
+                else { bar.Note = (bar.Ssd ? "Retrimmed " : "Optimized ") + DateTime.Now.ToString("HH:mm") + "."; bar.NoteBad = false; }
+                Logbook.Write("hull.retrim", res.Error != null ? "failed" : res.NeedsAdmin ? "skipped (admin)" : "ok " + (bar.Ssd ? "retrim" : "optimize"));
+                bar.Invalidate();
+            }));
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
 
     void ScanMenu()
     {
