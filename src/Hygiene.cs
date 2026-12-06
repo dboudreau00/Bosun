@@ -1377,7 +1377,8 @@ class UpdateCacheCleaner : Cleaner
     {
         if (!ctx.Admin) { r.NeedsAdmin = true; return; }
         if (!Directory.Exists(Download)) return;
-        if (Procs.Running("TiWorker", "TrustedInstaller") != null)
+        // TiWorker runs only while Windows is installing; TrustedInstaller also idles for a while after any servicing.
+        if (Procs.Running("TiWorker") != null)
         {
             r.Note("Windows is installing updates now, so this was " + (ctx.Survey ? "counted but will be skipped." : "skipped."));
             if (!ctx.Survey) return;
@@ -1416,7 +1417,7 @@ class ComponentStoreCleaner : Cleaner
         if (ctx.Survey)
         {
             ctx.Report("Old Windows components: asking DISM");
-            if (Tool.Run("Dism.exe", "/Online /Cleanup-Image /AnalyzeComponentStore /English", 1800000, out o) != 0) { r.Note("DISM could not analyse the component store."); return; }
+            if (Tool.Run("Dism.exe", "/Online /Cleanup-Image /AnalyzeComponentStore /English", 1800000, out o) != 0) { r.Note(DismReason(o, "DISM could not analyse the component store.")); return; }
             foreach (string line in o.Split('\n'))
             {
                 string l = line.Trim();
@@ -1432,7 +1433,22 @@ class ComponentStoreCleaner : Cleaner
         }
         ctx.Report("Old Windows components: DISM is cleaning (this can take a while)");
         if (Tool.Run("Dism.exe", "/Online /Cleanup-Image /StartComponentCleanup", 7200000, out o) == 0) r.Items = Math.Max(1, r.Items);
-        else r.Error = "DISM did not finish the cleanup.";
+        else r.Error = DismReason(o, "DISM did not finish the cleanup.");
+    }
+
+    // DISM's own "Error: N" line and the message after it, e.g. "DISM error 2: The system cannot find the file specified."
+    static string DismReason(string output, string fallback)
+    {
+        string[] lines = (output ?? "").Replace("\r", "").Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string l = lines[i].Trim();
+            if (!l.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)) continue;
+            string next = "";
+            for (int j = i + 1; j < lines.Length && next.Length == 0; j++) next = lines[j].Trim();
+            return "DISM error " + l.Substring(6).Trim() + (next.Length > 0 ? ": " + next : ".");
+        }
+        return fallback;
     }
 }
 
