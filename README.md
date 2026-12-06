@@ -12,7 +12,7 @@ The name comes from the bosun's chair: the seat window cleaners ride down the si
 
 ## Download
 
-Get `Bosun.exe` from the [latest release](https://github.com/dboudreau00/Bosun/releases/latest). It is one 77 KB file with no installer and nothing to set up.
+Get `Bosun.exe` from the [latest release](https://github.com/dboudreau00/Bosun/releases/latest). It is one small file with no installer and nothing to set up.
 
 - Windows 10 or 11, 64-bit. It runs on the .NET Framework 4.8 that ships with Windows.
 - The file is not code-signed, so SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. Each release lists the file's SHA-256 so you can check it first.
@@ -33,6 +33,8 @@ The map under **Move to** shows your monitors as they are arranged in Windows di
 ![Picking the monitor on the right](docs/screenshots/03-pick-a-monitor.png)
 
 Search matches the window title and the program name.
+
+The button at the top right picks the colours: the Windows setting (the default), light, or dark. With the Windows setting, Bosun switches when Windows does.
 
 ![Searching for a window](docs/screenshots/04-search.png)
 
@@ -59,7 +61,7 @@ The list also refreshes each time you switch back to Bosun.
 ## Limits
 
 - Windows will not let a normal program move a window that runs as administrator. Bosun says so when it happens; right-click `Bosun.exe` and choose **Run as administrator** for those.
-- Bosun has no settings, writes no files and makes no network connections. It does not stay running: open it when you need it.
+- Bosun keeps one setting, the colour choice, in the registry under `HKCU\Software\Bosun`. It writes no files and makes no network connections. It does not stay running: open it when you need it.
 - Not tested with games in exclusive full screen.
 
 ## Build

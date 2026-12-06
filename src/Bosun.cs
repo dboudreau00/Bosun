@@ -10,11 +10,12 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Bosun")]
 [assembly: AssemblyProduct("Bosun")]
-[assembly: AssemblyVersion("0.0.1.0")]
-[assembly: AssemblyFileVersion("0.0.1.0")]
+[assembly: AssemblyVersion("0.0.2.0")]
+[assembly: AssemblyFileVersion("0.0.2.0")]
 
 static class Native
 {
@@ -43,6 +44,8 @@ static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, string lParam);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out int value, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hWnd, int attr, ref int value, int size);
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string app, string idList);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr hProc, uint flags, StringBuilder sb, ref int size);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
@@ -67,7 +70,11 @@ static class Native
     public const long WS_EX_TOOLWINDOW = 0x80;
     public const long WS_EX_APPWINDOW = 0x40000;
     public const int DWMWA_CLOAKED = 14;
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_CAPTION_COLOR = 35;
+    public const int DWMWA_TEXT_COLOR = 36;
+    public const int WM_SETTINGCHANGE = 0x001A;
+    public const uint EM_GETMARGINS = 0x00D4;
     public const int SW_RESTORE = 9;
     public const int SW_MAXIMIZE = 3;
     public const uint SWP_NOZORDER = 0x0004;
@@ -79,29 +86,117 @@ static class Native
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 }
 
+// Bosun's few saved values, all under HKCU\Software\Bosun.
+static class Settings
+{
+    public const string Key = @"Software\Bosun";
+
+    public static string Get(string name, string fallback)
+    {
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Key))
+            {
+                object v = k != null ? k.GetValue(name) : null;
+                return v as string ?? fallback;
+            }
+        }
+        catch { return fallback; }
+    }
+
+    public static void Set(string name, string value)
+    {
+        try { using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Key)) k.SetValue(name, value, RegistryValueKind.String); }
+        catch { }
+    }
+}
+
 static class Theme
 {
     public static float Scale = 1f;
     public static int S(float v) { return (int)Math.Round(v * Scale); }
 
-    public static readonly Color Bg = Hex(0xF3F5F8);
-    public static readonly Color Surface = Color.White;
-    public static readonly Color Border = Hex(0xE2E6EC);
-    public static readonly Color BorderStrong = Hex(0xC9D1DC);
-    public static readonly Color Text = Hex(0x1B2733);
-    public static readonly Color Muted = Hex(0x667385);
-    public static readonly Color Accent = Hex(0x2B64A8);
-    public static readonly Color AccentHover = Hex(0x245894);
-    public static readonly Color AccentDown = Hex(0x1E4A7D);
-    public static readonly Color AccentSoft = Hex(0xEAF1FA);
-    public static readonly Color Field = Hex(0xF3F5F8);
-    public static readonly Color HoverSoft = Hex(0xEEF1F5);
-    public static readonly Color PressSoft = Hex(0xE3E8EF);
-    public static readonly Color ChipBg = Hex(0xEEF1F5);
-    public static readonly Color WarmSoft = Hex(0xFDEEDC);
-    public static readonly Color WarmText = Hex(0xA9531A);
-    public static readonly Color Disabled = Hex(0xA9B4C2);
-    public static readonly Color Error = Hex(0xB83A26);
+    // "system", "light" or "dark". Saved in HKCU\Software\Bosun\Theme.
+    public static string Mode = "system";
+    public static bool Dark;
+
+    public static Color Bg, Surface, Border, BorderStrong, Text, Muted, Brand;
+    public static Color Accent, AccentHover, AccentDown, AccentSoft, OnAccent;
+    public static Color Field, HoverSoft, PressSoft, ChipBg, WarmSoft, WarmText;
+    public static Color OkSoft, OkText, BadSoft, BadText;
+    public static Color Disabled, OnDisabled, Error;
+
+    static Theme() { Apply(false); }
+
+    public static void Apply(bool dark)
+    {
+        Dark = dark;
+        if (!dark)
+        {
+            Bg = Hex(0xF3F5F8); Surface = Color.White; Border = Hex(0xE2E6EC); BorderStrong = Hex(0xC9D1DC);
+            Text = Hex(0x1B2733); Muted = Hex(0x667385); Brand = Logo.Navy;
+            Accent = Hex(0x2B64A8); AccentHover = Hex(0x245894); AccentDown = Hex(0x1E4A7D); AccentSoft = Hex(0xEAF1FA); OnAccent = Color.White;
+            Field = Hex(0xF3F5F8); HoverSoft = Hex(0xEEF1F5); PressSoft = Hex(0xE3E8EF); ChipBg = Hex(0xEEF1F5);
+            WarmSoft = Hex(0xFDEEDC); WarmText = Hex(0xA9531A);
+            OkSoft = Hex(0xE3F2E7); OkText = Hex(0x2F7A45); BadSoft = Hex(0xFBE3DF); BadText = Hex(0xB83A26);
+            Disabled = Hex(0xA9B4C2); OnDisabled = Color.White; Error = Hex(0xB83A26);
+        }
+        else
+        {
+            Bg = Hex(0x16191D); Surface = Hex(0x1F2328); Border = Hex(0x2E343B); BorderStrong = Hex(0x3E4650);
+            Text = Hex(0xE6EAEF); Muted = Hex(0x98A3B1); Brand = Hex(0xDCE6F2);
+            Accent = Hex(0x3A78C2); AccentHover = Hex(0x4584CE); AccentDown = Hex(0x326AAD); AccentSoft = Hex(0x22344A); OnAccent = Color.White;
+            Field = Hex(0x262B31); HoverSoft = Hex(0x2A3037); PressSoft = Hex(0x323840); ChipBg = Hex(0x2A3037);
+            WarmSoft = Hex(0x3A2A18); WarmText = Hex(0xF2A65A);
+            OkSoft = Hex(0x1D3324); OkText = Hex(0x7FCB97); BadSoft = Hex(0x3B1F1B); BadText = Hex(0xF07A66);
+            Disabled = Hex(0x3A414A); OnDisabled = Hex(0x7D8794); Error = Hex(0xF07A66);
+        }
+    }
+
+    // True when Windows apps are set to dark (Settings > Personalization > Colors).
+    public static bool SystemDark()
+    {
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+            {
+                object v = k != null ? k.GetValue("AppsUseLightTheme") : null;
+                return v is int && (int)v == 0;
+            }
+        }
+        catch { return false; }
+    }
+
+    public static bool WantDark() { return Mode == "dark" || (Mode == "system" && SystemDark()); }
+
+    public static void LoadMode()
+    {
+        string m = Settings.Get("Theme", "system");
+        Mode = m == "light" || m == "dark" ? m : "system";
+    }
+
+    public static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
+
+    // A tooltip drawn in the current palette (the standard one stays light in dark mode).
+    public static ToolTip Tip()
+    {
+        var t = new ToolTip();
+        t.OwnerDraw = true;
+        t.Popup += (s, e) =>
+        {
+            string text = ((ToolTip)s).GetToolTip(e.AssociatedControl);
+            Size sz = TextRenderer.MeasureText(text ?? "", Small, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            e.ToolTipSize = new Size(sz.Width + S(16), sz.Height + S(10));
+        };
+        t.Draw += (s, e) =>
+        {
+            e.Graphics.Clear(Surface);
+            using (var p = new Pen(BorderStrong)) e.Graphics.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            TextRenderer.DrawText(e.Graphics, e.ToolTipText, Small, e.Bounds, Text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        };
+        return t;
+    }
 
     public static readonly Font Ui = new Font("Segoe UI", 9.5f);
     public static readonly Font UiSemibold = new Font("Segoe UI Semibold", 10f);
@@ -110,8 +205,11 @@ static class Theme
     public static readonly Font Wordmark = new Font("Segoe UI Semibold", 15f);
     public static readonly Font Icons = IconFont(11f);
 
-    public const string GlyphRefresh = "";
-    public const string GlyphSearch = "";
+    public const string GlyphRefresh = "\uE72C";
+    public const string GlyphSearch = "\uE721";
+    public const string GlyphSun = "\uE706";
+    public const string GlyphMoon = "\uE708";
+    public const string GlyphSystem = "\uE770";
 
     static Color Hex(int rgb) { return Color.FromArgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
@@ -382,7 +480,7 @@ class FlatButton : Button
         {
             Color fill = !Enabled ? Theme.Disabled : down ? Theme.AccentDown : hover ? Theme.AccentHover : Theme.Accent;
             Theme.FillRound(g, fill, r, radius);
-            fg = Color.White;
+            fg = Enabled ? Theme.OnAccent : Theme.OnDisabled;
         }
         else
         {
@@ -393,7 +491,7 @@ class FlatButton : Button
         if (Focused && ShowFocusCues)
         {
             float inset = Theme.S(3);
-            Theme.DrawRound(g, Primary ? Color.FromArgb(200, Color.White) : Theme.Accent,
+            Theme.DrawRound(g, Primary ? Color.FromArgb(200, Theme.OnAccent) : Theme.Accent,
                 new RectangleF(r.X + inset, r.Y + inset, r.Width - inset * 2, r.Height - inset * 2), radius - inset, 1f);
         }
 
@@ -406,10 +504,30 @@ class FlatButton : Button
     }
 }
 
+// A text box that draws its placeholder in the palette's muted colour (the system cue stays grey on dark).
+class CueTextBox : TextBox
+{
+    public string Cue = "";
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == 0x000F && TextLength == 0 && Cue.Length > 0) // WM_PAINT
+        {
+            int left = Native.SendMessage(Handle, Native.EM_GETMARGINS, IntPtr.Zero, IntPtr.Zero).ToInt32() & 0xFFFF;
+            using (Graphics g = Graphics.FromHwnd(Handle))
+                TextRenderer.DrawText(g, Cue, Font, new Rectangle(left, 0, ClientSize.Width - left, ClientSize.Height), Theme.Muted, BackColor,
+                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+}
+
 // Rounded search field with a magnifier glyph and placeholder text.
 class SearchBox : Control
 {
-    public readonly TextBox Box = new TextBox();
+    public readonly CueTextBox Box = new CueTextBox();
 
     public SearchBox()
     {
@@ -419,7 +537,7 @@ class SearchBox : Control
         Box.BackColor = Theme.Field;
         Box.ForeColor = Theme.Text;
         Box.AccessibleName = "Search windows";
-        Box.HandleCreated += delegate { Native.SendMessage(Box.Handle, Native.EM_SETCUEBANNER, new IntPtr(1), "Search windows"); };
+        Box.Cue = "Search windows";
         Box.GotFocus += delegate { Invalidate(); };
         Box.LostFocus += delegate { Invalidate(); };
         Controls.Add(Box);
@@ -541,7 +659,7 @@ class MonitorMap : Control
 {
     Screen[] screens = new Screen[0];
     int selected = -1, hover = -1;
-    readonly ToolTip tip = new ToolTip();
+    readonly ToolTip tip = Theme.Tip();
     public event EventHandler SelectedChanged;
 
     public MonitorMap()
@@ -616,7 +734,7 @@ class MonitorMap : Control
             Theme.FillRound(g, sel ? Theme.Accent : hot ? Theme.AccentSoft : Theme.Surface, r, radius);
             Theme.DrawRound(g, sel ? Theme.Accent : hot ? Theme.Accent : Theme.BorderStrong, r, radius, 1f);
             string label = screens[i].Primary ? "Main" : Monitors.Number(screens[i]);
-            TextRenderer.DrawText(g, label, Theme.SmallSemibold, Rectangle.Round(r), sel ? Color.White : hot ? Theme.Accent : Theme.Muted,
+            TextRenderer.DrawText(g, label, Theme.SmallSemibold, Rectangle.Round(r), sel ? Theme.OnAccent : hot ? Theme.Accent : Theme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             if (sel && Focused && ShowFocusCues)
             {
@@ -680,7 +798,10 @@ class MainForm : Form
     readonly Panel footer = new Panel();
     readonly SearchBox search = new SearchBox();
     readonly FlatButton refresh = new FlatButton();
+    readonly FlatButton themeButton = new FlatButton();
     readonly FlatButton move = new FlatButton();
+    readonly ToolTip tips = Theme.Tip();
+    bool statusError;
     readonly WindowList list = new WindowList();
     readonly MonitorMap map = new MonitorMap();
     readonly Label moveLabel = new Label();
@@ -714,9 +835,12 @@ class MainForm : Form
         refresh.Size = new Size(Theme.S(36), Theme.S(36));
         refresh.AccessibleName = "Refresh";
         refresh.Click += delegate { Reload(); };
-        new ToolTip().SetToolTip(refresh, "Refresh (F5)");
+        tips.SetToolTip(refresh, "Refresh (F5)");
+        themeButton.Size = new Size(Theme.S(36), Theme.S(36));
+        themeButton.Click += delegate { CycleTheme(); };
         header.Controls.Add(search);
         header.Controls.Add(refresh);
+        header.Controls.Add(themeButton);
 
         // Body: the window list and a one-line result.
         body.Dock = DockStyle.Fill;
@@ -760,13 +884,67 @@ class MainForm : Form
         AcceptButton = move;
         KeyDown += FormKeys;
         Activated += delegate { Reload(); };
+        list.HandleCreated += delegate { ApplyChrome(); };
+        ApplyTheme();
     }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        int white = 0x00FFFFFF; // title bar matches the header (Windows 11)
-        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_CAPTION_COLOR, ref white, 4);
+        ApplyChrome();
+    }
+
+    // Follows Windows when the theme is "system": Settings sends this when apps switch light/dark.
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == Native.WM_SETTINGCHANGE && m.LParam != IntPtr.Zero && Theme.Mode == "system"
+            && Marshal.PtrToStringUni(m.LParam) == "ImmersiveColorSet" && Theme.WantDark() != Theme.Dark)
+            ApplyTheme();
+    }
+
+    void CycleTheme()
+    {
+        Theme.Mode = Theme.Mode == "system" ? "light" : Theme.Mode == "light" ? "dark" : "system";
+        Settings.Set("Theme", Theme.Mode);
+        ApplyTheme();
+    }
+
+    // Recolours every control from the palette; custom-drawn parts read Theme when they repaint.
+    void ApplyTheme()
+    {
+        Theme.Apply(Theme.WantDark());
+        BackColor = Theme.Bg;
+        header.BackColor = Theme.Surface;
+        footer.BackColor = Theme.Surface;
+        body.BackColor = Theme.Bg;
+        list.BackColor = Theme.Bg;
+        search.Box.BackColor = Theme.Field;
+        search.Box.ForeColor = Theme.Text;
+        moveLabel.ForeColor = Theme.Muted;
+        status.ForeColor = statusError ? Theme.Error : Theme.Muted;
+
+        string mode = Theme.Mode == "system" ? "System" : Theme.Mode == "light" ? "Light" : "Dark";
+        string next = Theme.Mode == "system" ? "Light" : Theme.Mode == "light" ? "Dark" : "System";
+        themeButton.Glyph = Theme.Mode == "system" ? Theme.GlyphSystem : Theme.Mode == "light" ? Theme.GlyphSun : Theme.GlyphMoon;
+        themeButton.AccessibleName = "Theme: " + mode;
+        tips.SetToolTip(themeButton, "Theme: " + mode + " (click for " + next + ")");
+
+        ApplyChrome();
+        Invalidate(true);
+    }
+
+    // Title bar and scroll bar follow the palette too.
+    void ApplyChrome()
+    {
+        if (!IsHandleCreated) return;
+        int dark = Theme.Dark ? 1 : 0;
+        if (Native.DwmSetWindowAttribute(Handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, 4) != 0)
+            Native.DwmSetWindowAttribute(Handle, 19, ref dark, 4); // pre-20H1 attribute number
+        int caption = Theme.ColorRef(Theme.Surface), text = Theme.ColorRef(Theme.Text);
+        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_CAPTION_COLOR, ref caption, 4);
+        Native.DwmSetWindowAttribute(Handle, Native.DWMWA_TEXT_COLOR, ref text, 4);
+        if (list.IsHandleCreated) Native.SetWindowTheme(list.Handle, Theme.Dark ? "DarkMode_Explorer" : "Explorer", null);
     }
 
     protected override void OnLoad(EventArgs e)
@@ -785,14 +963,15 @@ class MainForm : Form
         int mark = Theme.S(34);
         Logo.Draw(g, new RectangleF(Theme.S(20), (header.Height - mark) / 2f, mark, mark));
         TextRenderer.DrawText(g, "Bosun", Theme.Wordmark, new Rectangle(Theme.S(20) + mark + Theme.S(12), 0, Theme.S(200), header.Height),
-            Logo.Navy, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            Theme.Brand, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         using (var p = new Pen(Theme.Border)) g.DrawLine(p, 0, header.Height - 1, header.Width, header.Height - 1);
     }
 
     void LayoutHeader()
     {
         int right = header.Width - Theme.S(20);
-        refresh.Location = new Point(right - refresh.Width, (header.Height - refresh.Height) / 2);
+        themeButton.Location = new Point(right - themeButton.Width, (header.Height - themeButton.Height) / 2);
+        refresh.Location = new Point(themeButton.Left - Theme.S(4) - refresh.Width, (header.Height - refresh.Height) / 2);
         search.Location = new Point(refresh.Left - Theme.S(8) - search.Width, (header.Height - search.Height) / 2);
     }
 
@@ -816,6 +995,7 @@ class MainForm : Form
     void SetStatus(string text, bool error)
     {
         status.Text = text;
+        statusError = error;
         status.ForeColor = error ? Theme.Error : Theme.Muted;
         status.Visible = !string.IsNullOrEmpty(text);
     }
@@ -893,6 +1073,7 @@ static class Program
         catch (EntryPointNotFoundException) { Native.SetProcessDPIAware(); }
 
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f;
+        Theme.LoadMode();
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
