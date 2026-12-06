@@ -100,6 +100,7 @@ static class Cleaners
         new RecycleBinCleaner(),
         new ThumbnailCacheCleaner(),
         new CrashDumpsCleaner(),
+        new ErrorReportsCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1113,6 +1114,43 @@ class CrashDumpsCleaner : Cleaner
         string mini = Path.Combine(Win, "Minidump");
         if (Directory.Exists(mini)) FileClean.DeleteTopFiles(mini, new[] { "*.dmp" }, ctx, r);
         FileClean.DeleteOne(Path.Combine(Win, "MEMORY.DMP"), ctx, r);
+    }
+}
+
+class ErrorReportsCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.wer"; } }
+    public override string Name { get { return "Error reports"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Windows Error Reporting files waiting to be sent, or already sent"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override AdminNeed Admin { get { return AdminNeed.Part; } }
+    public override string[] Details
+    {
+        get
+        {
+            return new[]
+            {
+                @"%LOCALAPPDATA%\Microsoft\Windows\WER\ReportArchive and ReportQueue",
+                @"%PROGRAMDATA%\Microsoft\Windows\WER\ReportArchive and ReportQueue (needs admin)",
+            };
+        }
+    }
+
+    static void Clear(string baseDir, CleanContext ctx, CleanResult r)
+    {
+        foreach (string sub in new[] { "ReportArchive", "ReportQueue" })
+        {
+            string d = Path.Combine(baseDir, @"Microsoft\Windows\WER\" + sub);
+            if (Directory.Exists(d)) FileClean.ClearContents(d, ctx, r, null);
+        }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (ctx.User) Clear(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ctx, r);
+        if (ctx.Admin) Clear(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), ctx, r);
+        else r.NeedsAdmin = true;
     }
 }
 
