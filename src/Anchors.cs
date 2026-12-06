@@ -14,7 +14,7 @@ using System.Windows.Forms;
 
 static class Anchors
 {
-    public static readonly Cleaner[] All = { new AnchorDrop() };
+    public static readonly Cleaner[] All = { new AnchorDrop(), new AnchorList() };
 
     public static Cleaner Find(string id)
     {
@@ -125,6 +125,48 @@ class AnchorDrop : Cleaner
     }
 }
 
+// Lists restore points and the space System Restore uses. Read only; needs admin to read.
+// Each point comes back as a note "seq|when|type|description"; the space as "space|used|max".
+class AnchorList : Cleaner
+{
+    public override string Id { get { return "anchors.list"; } }
+    public override string Name { get { return "Restore points"; } }
+    public override string Group { get { return "Anchors"; } }
+    public override string Touches { get { return "Lists System Restore points"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+
+    static string Clean(object o) { return (Convert.ToString(o) ?? "").Replace("|", "/").Replace("\n", " ").Replace("\r", " ").Trim(); }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        var lines = new List<string>();
+        using (var s = new ManagementObjectSearcher(@"\\.\root\default", "SELECT SequenceNumber, CreationTime, RestorePointType, Description FROM SystemRestore"))
+            foreach (ManagementObject o in s.Get())
+                using (o)
+                {
+                    string when = Clean(o["CreationTime"]);
+                    try { when = ManagementDateTimeConverter.ToDateTime(when).ToString("yyyy-MM-dd HH:mm"); } catch { }
+                    lines.Add(Convert.ToInt64(o["SequenceNumber"]).ToString("D8") + "|" + when + "|" + Clean(o["RestorePointType"]) + "|" + Clean(o["Description"]));
+                }
+        lines.Sort();
+        lines.Reverse();
+        foreach (string l in lines) r.Notes.Add(l);
+        r.Items = lines.Count;
+        long used = 0, max = 0;
+        try
+        {
+            using (var s = new ManagementObjectSearcher(@"root\cimv2", "SELECT UsedSpace, MaxSpace FROM Win32_ShadowStorage"))
+                foreach (ManagementObject o in s.Get())
+                    using (o) { used += Convert.ToInt64(o["UsedSpace"]); max += Convert.ToInt64(o["MaxSpace"]); }
+        }
+        catch { }
+        r.Notes.Add("space|" + used + "|" + max);
+        r.Bytes = used;
+    }
+}
+
 class AnchorsDeck : IDeck
 {
     public string Id { get { return "anchors"; } }
@@ -149,6 +191,9 @@ class AnchorsPage : DeckPage
     readonly Label intro = new Label();
     readonly Label result = new Label();
     readonly FlatButton drop = new FlatButton();
+    readonly FlatButton show = new FlatButton();
+    readonly FlatButton restore = new FlatButton();
+    readonly Panel list = new Panel();
     bool busy;
 
     public AnchorsPage(MainForm host) : base(host)
@@ -168,7 +213,28 @@ class AnchorsPage : DeckPage
         top.Controls.Add(drop);
         top.Controls.Add(result);
         top.Resize += delegate { LayoutTop(); };
+        show.Outline = true;
+        show.Text = "Show restore points";
+        show.Height = Theme.S(34);
+        show.Width = TextRenderer.MeasureText(show.Text, show.Font).Width + Theme.S(32);
+        show.Click += delegate { List(); };
+        host.Tips.SetToolTip(show, "Reading the list needs admin");
+        restore.Outline = true;
+        restore.Text = "Open System Restore";
+        restore.Height = Theme.S(34);
+        restore.Width = TextRenderer.MeasureText(restore.Text, restore.Font).Width + Theme.S(32);
+        restore.Click += delegate
+        {
+            try { System.Diagnostics.Process.Start(System.IO.Path.Combine(Environment.SystemDirectory, "rstrui.exe")); }
+            catch (Exception ex) { result.Text = "System Restore did not open: " + ex.Message; }
+        };
+        top.Controls.Add(show);
+        top.Controls.Add(restore);
+        list.Dock = DockStyle.Fill;
+        list.AutoScroll = true;
+        Controls.Add(list);
         Controls.Add(top);
+        list.BringToFront();
     }
 
     public override void FocusFirst() { drop.Focus(); }
@@ -177,6 +243,8 @@ class AnchorsPage : DeckPage
     {
         base.ApplyTheme();
         top.BackColor = Theme.Bg;
+        list.BackColor = Theme.Bg;
+        foreach (Control c in list.Controls) c.ForeColor = c.Tag as string == "muted" ? Theme.Muted : Theme.Text;
         intro.ForeColor = Theme.Muted;
         result.ForeColor = Theme.Text;
     }
@@ -189,7 +257,9 @@ class AnchorsPage : DeckPage
         drop.Location = new Point(pad, intro.Bottom + Theme.S(14));
         result.SetBounds(drop.Right + Theme.S(16), drop.Top, Math.Max(10, top.ClientSize.Width - drop.Right - Theme.S(36)), drop.Height);
         result.TextAlign = ContentAlignment.MiddleLeft;
-        top.Height = drop.Bottom + Theme.S(16);
+        show.Location = new Point(pad, drop.Bottom + Theme.S(18));
+        restore.Location = new Point(show.Right + Theme.S(10), show.Top);
+        top.Height = show.Bottom + Theme.S(12);
     }
 
     void Drop()
@@ -216,5 +286,80 @@ class AnchorsPage : DeckPage
         t.Start();
     }
 
-    protected virtual void AfterDrop() { }
+    void AfterDrop() { if (list.Controls.Count > 0) List(); }
+
+    void List()
+    {
+        if (busy) return;
+        busy = true;
+        show.Enabled = false;
+        var t = new Thread(() =>
+        {
+            var ctx = new CleanContext { Survey = true };
+            var r = new CleanResult { Id = "anchors.list" };
+            try { Runner.RunOne(Anchors.Find("anchors.list"), ctx, r); }
+            catch (Exception ex) { r.Error = ex.Message; }
+            BeginInvoke((Action)(() => { busy = false; show.Enabled = true; Fill(r); }));
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+
+    void Fill(CleanResult r)
+    {
+        list.SuspendLayout();
+        foreach (Control c in list.Controls) c.Dispose();
+        list.Controls.Clear();
+        var lines = new List<string[]>();
+        string space = null;
+        if (r.Error != null) lines.Add(new[] { "Could not read restore points: " + r.Error });
+        else if (r.NeedsAdmin) lines.Add(new[] { Helper.Declined ? "Admin was declined, so the list could not be read." : "Reading the list needs admin." });
+        else
+        {
+            foreach (string n in r.Notes)
+            {
+                string[] p = n.Split('|');
+                if (p.Length == 3 && p[0] == "space")
+                {
+                    long used, max;
+                    if (long.TryParse(p[1], out used) && long.TryParse(p[2], out max) && max > 0)
+                        space = "System Restore uses " + Format.Bytes(used) + " of up to " + Format.Bytes(max) + ".";
+                }
+                else if (p.Length == 4) lines.Add(new[] { p[1], Kind(p[2]), p[3] });
+            }
+            if (lines.Count == 0) lines.Add(new[] { "There are no restore points." });
+        }
+        int y = Theme.S(4), pad = Theme.S(20);
+        if (space != null) { Add(space, pad, y, true); y += Theme.S(26); }
+        foreach (string[] l in lines)
+        {
+            if (l.Length == 1) { Add(l[0], pad, y, true); y += Theme.S(26); continue; }
+            Add(l[0], pad, y, true);
+            Add(l[2], pad + Theme.S(130), y, false);
+            Add(l[1], pad + Theme.S(130), y + Theme.S(18), true);
+            y += Theme.S(44);
+        }
+        list.ResumeLayout();
+        ApplyTheme();
+    }
+
+    void Add(string text, int x, int y, bool muted)
+    {
+        var l = new Label { Text = text, AutoSize = true, Location = new Point(x, y), Font = muted ? Theme.Small : Theme.Ui, Tag = muted ? "muted" : null, UseMnemonic = false };
+        list.Controls.Add(l);
+    }
+
+    static string Kind(string type)
+    {
+        switch (type)
+        {
+            case "0": return "Program installed";
+            case "1": return "Program removed";
+            case "10": return "Driver installed";
+            case "12": return "Settings changed";
+            case "13": return "Cancelled change";
+            default: return "Restore point";
+        }
+    }
 }
