@@ -42,6 +42,8 @@ The map under **Move to** shows your monitors as they are arranged in Windows di
 
 **Identify** (or **Ctrl+I**) shows a large label on each monitor for a moment: **Main** on the main display and the number on the others, the same labels the map uses.
 
+**Layouts** saves where every window is under a name (for example Docked or Laptop only) and puts them back later: each saved window goes to the open window of the same program and title, or failing that the same program, with its size and whether it was maximized or minimized. Layouts are kept in `%LOCALAPPDATA%Bosunlayouts.json`, which exists only once you save one.
+
 Search matches the window title and the program name.
 
 The button at the top right picks the colours: the Windows setting (the default), light, or dark. With the Windows setting, Bosun switches when Windows does.
@@ -146,7 +148,7 @@ The list also refreshes each time you switch back to Bosun.
 ## Limits
 
 - Windows will not let a normal program move a window that runs as administrator. Bosun says so when it happens; right-click `Bosun.exe` and choose **Run as administrator** for those.
-- Bosun keeps its settings (colours, the Hygiene selection and options, when it last cleaned, and the values saved by Stop recording) in the registry under `HKCU\Software\Bosun`. The only file it writes of its own is the logbook, and only when you turn the logbook on. It makes no network connections. It does not stay running: open it when you need it.
+- Bosun keeps its settings (colours, the Hygiene selection and options, when it last cleaned, and the values saved by Stop recording) in the registry under `HKCU\Software\Bosun`. The only files it writes of its own are the logbook, when you turn it on, and saved window layouts, when you save one. It makes no network connections. It does not stay running: open it when you need it.
 - Not tested with games in exclusive full screen.
 
 ## Build
