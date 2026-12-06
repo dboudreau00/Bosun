@@ -1836,8 +1836,79 @@ class CheckLine : Control
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 }
 
+// Progress for a run of items. Finished items fill the bar; the item in progress gets a lighter
+// segment with a band sweeping across it, so a long single step (DISM, a wipe) visibly keeps going.
+class ProgressStrip : Control
+{
+    readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 40 };
+    int total = 1, done;
+    string verb = "", current = "";
+    DateTime started;
+    float sweep;
+
+    public ProgressStrip()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        AccessibleRole = AccessibleRole.ProgressBar;
+        tick.Tick += delegate { sweep = (sweep + 0.015f) % 1.4f; Invalidate(); };
+        Visible = false;
+    }
+
+    public void Begin(int items, string verb)
+    {
+        total = Math.Max(1, items); done = 0; this.verb = verb; current = "";
+        started = DateTime.UtcNow; sweep = 0;
+        Visible = true;
+        tick.Start();
+        Invalidate();
+    }
+
+    // index: how many items are finished; name: the one now running.
+    public void Step(int index, string name)
+    {
+        done = Math.Min(index, total); current = name;
+        AccessibleName = verb + " " + name + ", " + (done + 1) + " of " + total;
+        Invalidate();
+    }
+
+    public void End() { tick.Stop(); Visible = false; }
+
+    protected override void Dispose(bool disposing) { if (disposing) tick.Dispose(); base.Dispose(disposing); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(Parent != null ? Parent.BackColor : Theme.Surface);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+        TimeSpan t = DateTime.UtcNow - started;
+        string elapsed = (int)t.TotalMinutes + ":" + t.Seconds.ToString("00");
+        Size es = TextRenderer.MeasureText(elapsed, Theme.Small);
+        string caption = verb + (current.Length > 0 ? " " + current : "") + ", " + Math.Min(done + 1, total) + " of " + total;
+        TextRenderer.DrawText(g, caption, Theme.SmallSemibold, new Rectangle(0, 0, Width - es.Width - Theme.S(8), Theme.S(18)), Theme.Text, flags);
+        TextRenderer.DrawText(g, elapsed, Theme.Small, new Rectangle(Width - es.Width, 0, es.Width, Theme.S(18)), Theme.Muted, flags | TextFormatFlags.Right);
+
+        var bar = new RectangleF(0, Theme.S(22), Width - 1, Theme.S(8));
+        float r = bar.Height / 2;
+        Theme.FillRound(g, Theme.ChipBg, bar, r);
+        float doneW = bar.Width * done / total, segW = bar.Width / total;
+        if (doneW > 0) Theme.FillRound(g, Theme.Accent, new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, doneW), bar.Height), r);
+        if (done < total)
+        {
+            var seg = new RectangleF(bar.X + doneW, bar.Y, segW, bar.Height);
+            Theme.FillRound(g, Theme.AccentSoft, seg, r);
+            // the sweeping band, clipped to the running item's segment
+            float bandW = Math.Max(Theme.S(14), seg.Width * 0.35f);
+            float x = seg.X - bandW + (seg.Width + bandW) * Math.Min(1f, sweep);
+            RectangleF band = RectangleF.Intersect(seg, new RectangleF(x, seg.Y, bandW, seg.Height));
+            if (band.Width > 1) Theme.FillRound(g, Theme.Accent, band, r);
+        }
+    }
+}
+
 class HygienePage : DeckPage
 {
+    readonly ProgressStrip progress = new ProgressStrip();
     readonly Panel scroll = new Panel();
     readonly Panel footer = new Panel();
     readonly Label summary = new Label();
@@ -1897,6 +1968,7 @@ class HygienePage : DeckPage
         anchor.Changed += delegate { anchorSetByUser = true; };
         host.Tips.SetToolTip(anchor, "A System Restore point before cleaning (needs admin). On by default when a Medium or High item is ticked.");
         footer.Controls.Add(anchor);
+        footer.Controls.Add(progress);
         footer.Controls.Add(summary);
         footer.Controls.Add(survey);
         footer.Controls.Add(clean);
@@ -1956,6 +2028,7 @@ class HygienePage : DeckPage
         clean.Location = new Point(footer.Width - Theme.S(20) - clean.Width, (footer.Height - clean.Height) / 2);
         survey.Location = new Point(clean.Left - Theme.S(10) - survey.Width, clean.Top);
         anchor.SetBounds(Theme.S(18), Theme.S(12), Math.Max(10, survey.Left - Theme.S(40)), Theme.S(24));
+        progress.SetBounds(Theme.S(20), Theme.S(10), Math.Max(10, survey.Left - Theme.S(40)), Theme.S(32));
         summary.SetBounds(Theme.S(20), anchor.Bottom + Theme.S(2), Math.Max(10, survey.Left - Theme.S(40)), footer.Height - anchor.Bottom - Theme.S(14));
     }
 
@@ -2027,12 +2100,18 @@ class HygienePage : DeckPage
         summary.Text = surveyOnly ? "Surveying..." : "Cleaning...";
 
         bool anchorFirst = !surveyOnly && anchor.Checked;
+        int steps = chosen.Count + (anchorFirst ? 1 : 0);
+        anchor.Visible = false;
+        progress.Begin(steps, surveyOnly ? "Surveying" : "Cleaning");
         worker = new Thread(() =>
         {
             var results = new Dictionary<string, CleanResult>();
             bool cancelled = false;
+            int index = 0;
             if (anchorFirst)
             {
+                Post((Action)(() => progress.Step(0, "Restore point")));
+                index = 1;
                 bool made;
                 string line = Anchors.Drop(true, out made);
                 Post((Action)(() => { anchorLine = line; summary.Text = line; }));
@@ -2041,7 +2120,8 @@ class HygienePage : DeckPage
             {
                 var res = new CleanResult { Id = r.C.Id };
                 CleanRow row = r;
-                Post((Action)(() => { row.Busy = surveyOnly ? "Counting..." : "Cleaning..."; row.Invalidate(); }));
+                int at = index++;
+                Post((Action)(() => { row.Busy = surveyOnly ? "Counting..." : "Cleaning..."; row.Invalidate(); progress.Step(at, row.C.Name); }));
                 try { Runner.RunOne(r.C, ctx, res); }
                 catch (OperationCanceledException) { cancelled = true; }
                 catch (Exception ex) { res.Error = ex.Message; }
@@ -2085,6 +2165,8 @@ class HygienePage : DeckPage
     {
         worker = null;
         running = null;
+        progress.End();
+        anchor.Visible = true;
         Changed();
         foreach (CleanRow r in chosen) if (!results.ContainsKey(r.C.Id)) { r.Busy = null; r.Invalidate(); }
         long bytes = 0, items = 0, skipped = 0; int admin = 0, failed = 0;
