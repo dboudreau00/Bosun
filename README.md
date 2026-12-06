@@ -122,6 +122,8 @@ Anchors makes System Restore points, so a change can be undone from Windows' own
 
 Hull is about the disks. **Drives** shows one bar per drive with its free space, size, file system and whether it is an SSD or a hard disk; the bar turns orange below 10% free. The Home tile shows the system drive's free space.
 
+**Disk health** lists each physical disk (model, NVMe/SATA/USB, SSD or hard disk, size) with the health Windows reports for it. **Show wear and temperature** reads the disks' reliability counters (needs admin): how worn an SSD is, its temperature, hours powered on and any unrecoverable read errors. Some disks, especially USB and virtual ones, report none.
+
 ### Logbook
 
 The **Logbook** link under the tiles on Home (or `Bosun.exe logbook`) opens an optional record of what Bosun did. It is off by default. When on, each action adds one line to `%LOCALAPPDATA%\Bosun\logbook.txt`, for example `2026-12-05T21:14:03Z hygiene.temp-files ok 812 items 1.7 GB in-use 14`. It holds counts and sizes only: never file names, window titles or registry values. **Clear** deletes the file.
