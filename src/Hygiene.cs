@@ -107,6 +107,7 @@ static class Cleaners
         new DeliveryOptimizationCleaner(),
         new UpdateCacheCleaner(),
         new ComponentStoreCleaner(),
+        new UserAssistCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1430,6 +1431,29 @@ class ComponentStoreCleaner : Cleaner
         ctx.Report("Old Windows components: DISM is cleaning (this can take a while)");
         if (Tool.Run("Dism.exe", "/Online /Cleanup-Image /StartComponentCleanup", 7200000, out o) == 0) r.Items = Math.Max(1, r.Items);
         else r.Error = "DISM did not finish the cleanup.";
+    }
+}
+
+class UserAssistCleaner : Cleaner
+{
+    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist";
+    public override string Id { get { return "hygiene.userassist"; } }
+    public override string Name { get { return "Program use counts (UserAssist)"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "How often and when each program and shortcut was opened from Explorer and Start"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details { get { return new[] { @"HKCU\" + Key + @"\{...}\Count" }; } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        string[] guids;
+        using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Key))
+        {
+            if (k == null) return;
+            guids = k.GetSubKeyNames();
+        }
+        foreach (string g in guids) RegClean.ClearKey(Key + "\\" + g + "\\Count", false, ctx, r);
     }
 }
 
