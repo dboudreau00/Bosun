@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Bosun")]
 [assembly: AssemblyProduct("Bosun")]
-[assembly: AssemblyVersion("0.0.3.0")]
-[assembly: AssemblyFileVersion("0.0.3.0")]
+[assembly: AssemblyVersion("0.0.4.0")]
+[assembly: AssemblyFileVersion("0.0.4.0")]
 
 static class Native
 {
@@ -79,6 +79,7 @@ static class Native
     public const int SW_MAXIMIZE = 3;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint MONITOR_DEFAULTTONULL = 0;
     public const uint MONITOR_DEFAULTTONEAREST = 2;
     public const uint WM_GETICON = 0x007F;
     public const uint SMTO_ABORTIFHUNG = 0x0002;

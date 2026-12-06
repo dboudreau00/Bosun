@@ -55,6 +55,7 @@ class WinItem
     public string App;
     public string Where;
     public bool OffMain;
+    public bool OffScreen;   // on no monitor at all (a monitor was unplugged, or the app saved a bad position)
     public Bitmap Icon;
 }
 
@@ -66,6 +67,7 @@ static class WindowOps
     {
         uint selfPid = (uint)Process.GetCurrentProcess().Id;
         var apps = new Dictionary<uint, string[]>();
+        var lost = new List<WinItem>();
         var off = new List<WinItem>();
         var on = new List<WinItem>();
         var seen = new HashSet<IntPtr>();
@@ -80,7 +82,8 @@ static class WindowOps
             string[] app;
             if (!apps.TryGetValue(pid, out app)) { app = AppInfo(pid); apps[pid] = app; }
 
-            Screen s = Monitors.OfWindow(hWnd, screens);
+            bool offScreen = IsOffScreen(hWnd);
+            Screen s = offScreen ? null : Monitors.OfWindow(hWnd, screens);
             var it = new WinItem
             {
                 Handle = hWnd,
@@ -88,9 +91,10 @@ static class WindowOps
                 App = app[0],
                 Where = s != null ? Monitors.Name(s) : "Off screen",
                 OffMain = s == null || !s.Primary,
+                OffScreen = s == null,
                 Icon = IconFor(hWnd, app[1]),
             };
-            (it.OffMain ? off : on).Add(it);
+            (it.OffScreen ? lost : it.OffMain ? off : on).Add(it);
             seen.Add(hWnd);
             return true;
         }, IntPtr.Zero);
@@ -100,9 +104,10 @@ static class WindowOps
         foreach (IntPtr h in iconCache.Keys) if (!seen.Contains(h)) stale.Add(h);
         foreach (IntPtr h in stale) { if (iconCache[h] != null) iconCache[h].Dispose(); iconCache.Remove(h); }
 
-        // Windows away from the main display first: those are the ones to fetch.
-        off.AddRange(on);
-        return off;
+        // Lost windows first, then the ones on other monitors: those are the ones to fetch.
+        lost.AddRange(off);
+        lost.AddRange(on);
+        return lost;
     }
 
     // How many pickable windows are away from the main display (for the Home tile).
@@ -114,11 +119,17 @@ static class WindowOps
         {
             uint pid;
             if (!IsPickable(hWnd, selfPid, out pid)) return true;
-            Screen s = Monitors.OfWindow(hWnd, screens);
+            Screen s = IsOffScreen(hWnd) ? null : Monitors.OfWindow(hWnd, screens);
             if (s == null || !s.Primary) n++;
             return true;
         }, IntPtr.Zero);
         return n;
+    }
+
+    // A window that touches no monitor. For a minimized window Windows checks where it will restore to.
+    public static bool IsOffScreen(IntPtr hWnd)
+    {
+        return Native.MonitorFromWindow(hWnd, Native.MONITOR_DEFAULTTONULL) == IntPtr.Zero;
     }
 
     static bool IsPickable(IntPtr hWnd, uint selfPid, out uint pid)
@@ -308,8 +319,8 @@ class WindowList : ListBox
         Size ts = TextRenderer.MeasureText(g, it.Where, Theme.SmallSemibold, Size.Empty, flags);
         int chipH = Theme.S(24), chipW = ts.Width + Theme.S(20);
         var chip = new Rectangle((int)card.Right - Theme.S(16) - chipW, (int)(card.Y + (card.Height - chipH) / 2), chipW, chipH);
-        Theme.FillRound(g, it.OffMain ? Theme.WarmSoft : selected ? Theme.Surface : Theme.ChipBg, chip, chipH / 2f);
-        TextRenderer.DrawText(g, it.Where, Theme.SmallSemibold, chip, it.OffMain ? Theme.WarmText : Theme.Muted,
+        Theme.FillRound(g, it.OffScreen ? Theme.BadSoft : it.OffMain ? Theme.WarmSoft : selected ? Theme.Surface : Theme.ChipBg, chip, chipH / 2f);
+        TextRenderer.DrawText(g, it.Where, Theme.SmallSemibold, chip, it.OffScreen ? Theme.BadText : it.OffMain ? Theme.WarmText : Theme.Muted,
             flags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
         int tx = iconRect.Right + Theme.S(14);

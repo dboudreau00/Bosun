@@ -25,7 +25,7 @@ When a window is off your main display, the **Display** tile says so in orange a
 
 ### Display
 
-1. Windows that are not on your main display are listed first, with an orange tag that says where they are.
+1. Windows that are not on your main display are listed first, with an orange tag that says where they are. A window that is on no monitor at all, for example after a monitor was unplugged, is listed above them with a red **Off screen** tag.
 2. The first window is already selected. Pick another one if needed, or type in the search box to find it.
 3. Under **Move to**, the main display is already selected. Click another monitor on the map if you want it there instead.
 4. Click the button or press **Enter**. Double-clicking a window works too.
