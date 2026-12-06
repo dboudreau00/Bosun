@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Bosun")]
 [assembly: AssemblyProduct("Bosun")]
-[assembly: AssemblyVersion("0.0.4.0")]
-[assembly: AssemblyFileVersion("0.0.4.0")]
+[assembly: AssemblyVersion("0.0.5.0")]
+[assembly: AssemblyFileVersion("0.0.5.0")]
 
 static class Native
 {
@@ -77,6 +77,7 @@ static class Native
     public const uint EM_GETMARGINS = 0x00D4;
     public const int SW_RESTORE = 9;
     public const int SW_MAXIMIZE = 3;
+    public const int SW_SHOWMINNOACTIVE = 7;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint MONITOR_DEFAULTTONULL = 0;
@@ -246,6 +247,7 @@ static class Theme
 class FlatButton : Button
 {
     public bool Primary;
+    public bool Outline;     // secondary action: bordered, not filled
     public string Glyph;
     bool hover, down;
 
@@ -281,7 +283,9 @@ class FlatButton : Button
         }
         else
         {
+            if (Outline) Theme.FillRound(g, Theme.Surface, r, radius);
             if (down || hover) Theme.FillRound(g, down ? Theme.PressSoft : Theme.HoverSoft, r, radius);
+            if (Outline) Theme.DrawRound(g, Enabled && hover ? Theme.Accent : Theme.BorderStrong, r, radius, 1f);
             fg = Enabled ? Theme.Text : Theme.Disabled;
         }
 

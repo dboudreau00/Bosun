@@ -56,6 +56,7 @@ class WinItem
     public string Where;
     public bool OffMain;
     public bool OffScreen;   // on no monitor at all (a monitor was unplugged, or the app saved a bad position)
+    public string Device;    // the monitor it is on, null when off screen
     public Bitmap Icon;
 }
 
@@ -92,6 +93,7 @@ static class WindowOps
                 Where = s != null ? Monitors.Name(s) : "Off screen",
                 OffMain = s == null || !s.Primary,
                 OffScreen = s == null,
+                Device = s != null ? s.DeviceName : null,
                 Icon = IconFor(hWnd, app[1]),
             };
             (it.OffScreen ? lost : it.OffMain ? off : on).Add(it);
@@ -211,10 +213,14 @@ static class WindowOps
 
     // Restores the window, centres it on the work area (shrunk to fit if needed),
     // then maximizes it again if it was maximized. Returns an error message or null.
-    public static string MoveTo(IntPtr hWnd, Rectangle wa)
+    public static string MoveTo(IntPtr hWnd, Rectangle wa) { return MoveTo(hWnd, wa, false); }
+
+    // quiet: used when moving many windows at once. A minimized window goes back to the taskbar
+    // after the move and nothing is brought to the front.
+    public static string MoveTo(IntPtr hWnd, Rectangle wa, bool quiet)
     {
-        bool wasMax = false;
-        if (Native.IsIconic(hWnd)) Native.ShowWindow(hWnd, Native.SW_RESTORE);
+        bool wasMax = false, wasMin = Native.IsIconic(hWnd);
+        if (wasMin) Native.ShowWindow(hWnd, Native.SW_RESTORE);
         if (Native.IsZoomed(hWnd)) { wasMax = true; Native.ShowWindow(hWnd, Native.SW_RESTORE); }
 
         Native.RECT r;
@@ -239,7 +245,8 @@ static class WindowOps
             Native.SetWindowPos(hWnd, IntPtr.Zero, x, y, w, h, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
 
         if (wasMax) Native.ShowWindow(hWnd, Native.SW_MAXIMIZE);
-        Native.SetForegroundWindow(hWnd);
+        if (quiet && wasMin) Native.ShowWindow(hWnd, Native.SW_SHOWMINNOACTIVE);
+        else if (!quiet) Native.SetForegroundWindow(hWnd);
         return null;
     }
 }
@@ -491,6 +498,7 @@ class DisplayPage : DeckPage
     readonly SearchBox search = new SearchBox();
     readonly FlatButton refresh = new FlatButton();
     readonly FlatButton move = new FlatButton();
+    readonly FlatButton gather = new FlatButton();
     readonly WindowList list = new WindowList();
     readonly MonitorMap map = new MonitorMap();
     readonly Label moveLabel = new Label();
@@ -540,7 +548,12 @@ class DisplayPage : DeckPage
         move.Primary = true;
         move.Height = Theme.S(40);
         move.Click += delegate { MoveSelected(); };
+        gather.Outline = true;
+        gather.Height = Theme.S(40);
+        gather.Click += delegate { GatherAll(); };
+        host.Tips.SetToolTip(gather, "Moves every window on another monitor, or off screen, to this one");
         footer.Controls.Add(moveLabel);
+        footer.Controls.Add(gather);
         footer.Controls.Add(map);
         footer.Controls.Add(move);
 
@@ -584,6 +597,8 @@ class DisplayPage : DeckPage
         moveLabel.Location = new Point(Theme.S(20), Theme.S(12));
         map.Location = new Point(Theme.S(17), Theme.S(32));
         move.Location = new Point(footer.Width - Theme.S(20) - move.Width, (footer.Height - move.Height) / 2);
+        gather.Location = new Point(move.Left - Theme.S(10) - gather.Width, move.Top);
+        gather.Visible = gather.Left > map.Right + Theme.S(10);
     }
 
     void UpdateMoveButton()
@@ -593,6 +608,11 @@ class DisplayPage : DeckPage
         Size ts = TextRenderer.MeasureText(move.Text, move.Font);
         move.Width = Math.Max(Theme.S(150), ts.Width + Theme.S(40));
         move.Enabled = list.SelectedIndex >= 0 && target != null;
+
+        int away = Away(target).Count;
+        gather.Text = away > 0 ? "Bring all " + away + " here" : "Bring all here";
+        gather.Width = TextRenderer.MeasureText(gather.Text, gather.Font).Width + Theme.S(32);
+        gather.Enabled = away > 0;
         LayoutFooter();
     }
 
@@ -651,6 +671,37 @@ class DisplayPage : DeckPage
         if (error != null) { SetStatus(error, true); return; }
         SetStatus("Moved " + it.Title + " to " + Monitors.Name(target) + ".", false);
         keepHandle = it.Handle;
+        Reload();
+    }
+
+    // Windows that are not on the target monitor, including lost ones.
+    List<WinItem> Away(Screen target)
+    {
+        var list = new List<WinItem>();
+        if (target == null) return list;
+        foreach (WinItem it in all)
+            if (it.OffScreen || !string.Equals(it.Device, target.DeviceName, StringComparison.OrdinalIgnoreCase)) list.Add(it);
+        return list;
+    }
+
+    void GatherAll()
+    {
+        Screen target = map.Selected;
+        List<WinItem> away = Away(target);
+        if (away.Count == 0) return;
+        int moved = 0, admin = 0, failed = 0;
+        foreach (WinItem it in away)
+        {
+            if (!Native.IsWindow(it.Handle)) continue;
+            string error = WindowOps.MoveTo(it.Handle, target.WorkingArea, true);
+            if (error == null) moved++;
+            else if (error.Contains("administrator")) admin++;
+            else failed++;
+        }
+        string text = "Moved " + moved + (moved == 1 ? " window" : " windows") + " to " + Monitors.Name(target) + ".";
+        if (admin > 0) text += " " + admin + " run" + (admin == 1 ? "s" : "") + " as administrator and stayed put.";
+        if (failed > 0) text += " " + failed + " could not be moved.";
+        SetStatus(text, admin + failed > 0 && moved == 0);
         Reload();
     }
 
