@@ -499,6 +499,7 @@ class DisplayPage : DeckPage
     readonly FlatButton refresh = new FlatButton();
     readonly FlatButton move = new FlatButton();
     readonly FlatButton gather = new FlatButton();
+    readonly FlatButton identify = new FlatButton();
     readonly WindowList list = new WindowList();
     readonly MonitorMap map = new MonitorMap();
     readonly Label moveLabel = new Label();
@@ -552,7 +553,14 @@ class DisplayPage : DeckPage
         gather.Height = Theme.S(40);
         gather.Click += delegate { GatherAll(); };
         host.Tips.SetToolTip(gather, "Moves every window on another monitor, or off screen, to this one");
+        identify.Outline = true;
+        identify.Text = "Identify";
+        identify.Font = Theme.Ui;
+        identify.Size = new Size(TextRenderer.MeasureText(identify.Text, identify.Font).Width + Theme.S(24), Theme.S(30));
+        identify.Click += delegate { IdentifyForm.ShowAll(); };
+        host.Tips.SetToolTip(identify, "Show each monitor's name on it for a moment (Ctrl+I)");
         footer.Controls.Add(moveLabel);
+        footer.Controls.Add(identify);
         footer.Controls.Add(gather);
         footer.Controls.Add(map);
         footer.Controls.Add(move);
@@ -589,6 +597,7 @@ class DisplayPage : DeckPage
             search.Box.Clear(); e.SuppressKeyPress = true; return true;
         }
         if (e.Control && e.KeyCode == Keys.F) { search.Box.Focus(); search.Box.SelectAll(); return true; }
+        if (e.Control && e.KeyCode == Keys.I) { IdentifyForm.ShowAll(); return true; }
         return false;
     }
 
@@ -596,9 +605,10 @@ class DisplayPage : DeckPage
     {
         moveLabel.Location = new Point(Theme.S(20), Theme.S(12));
         map.Location = new Point(Theme.S(17), Theme.S(32));
+        identify.Location = new Point(map.Right + Theme.S(10), map.Top + (map.Height - identify.Height) / 2);
         move.Location = new Point(footer.Width - Theme.S(20) - move.Width, (footer.Height - move.Height) / 2);
         gather.Location = new Point(move.Left - Theme.S(10) - gather.Width, move.Top);
-        gather.Visible = gather.Left > map.Right + Theme.S(10);
+        gather.Visible = gather.Left > identify.Right + Theme.S(10);
     }
 
     void UpdateMoveButton()
@@ -708,5 +718,80 @@ class DisplayPage : DeckPage
     void SearchKeys(object sender, KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Down && list.Items.Count > 0) { list.Focus(); e.Handled = true; }
+    }
+}
+
+// A big label shown on each monitor for a moment, matching the map ("Main", "2", "3").
+class IdentifyForm : Form
+{
+    static readonly List<IdentifyForm> open = new List<IdentifyForm>();
+    readonly string label, name;
+    readonly Timer timer = new Timer();
+
+    public static void ShowAll()
+    {
+        foreach (IdentifyForm f in open.ToArray()) f.Close();
+        foreach (Screen s in Monitors.Ordered())
+        {
+            var f = new IdentifyForm(s);
+            open.Add(f);
+            f.Show();
+        }
+    }
+
+    IdentifyForm(Screen s)
+    {
+        label = s.Primary ? "Main" : Monitors.Number(s);
+        name = Monitors.Name(s);
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.Manual;
+        BackColor = Theme.Accent;
+        int w = Theme.S(260), h = Theme.S(170);
+        Rectangle b = s.Bounds;
+        Bounds = new Rectangle(b.Left + (b.Width - w) / 2, b.Top + (b.Height - h) / 2, w, h);
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        timer.Interval = 2500;
+        timer.Tick += delegate { Close(); };
+        Click += delegate { Close(); };
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ExStyle |= 0x08000000 | 0x80; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            return cp;
+        }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        int round = 2; // DWMWA_WINDOW_CORNER_PREFERENCE: round (Windows 11)
+        Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
+        timer.Start();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(Theme.Accent);
+        var top = new Rectangle(0, 0, Width, Height - Theme.S(44));
+        TextRenderer.DrawText(g, label, Theme.Huge, top, Theme.OnAccent,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, name, Theme.UiSemibold, new Rectangle(0, Height - Theme.S(44), Width, Theme.S(30)), Theme.OnAccent,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        timer.Dispose();
+        open.Remove(this);
+        base.OnFormClosed(e);
     }
 }

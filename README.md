@@ -40,6 +40,8 @@ The map under **Move to** shows your monitors as they are arranged in Windows di
 
 ![Picking the monitor on the right](docs/screenshots/03-pick-a-monitor.png)
 
+**Identify** (or **Ctrl+I**) shows a large label on each monitor for a moment: **Main** on the main display and the number on the others, the same labels the map uses.
+
 Search matches the window title and the program name.
 
 The button at the top right picks the colours: the Windows setting (the default), light, or dark. With the Windows setting, Bosun switches when Windows does.
@@ -55,6 +57,7 @@ The button at the top right picks the colours: the Windows setting (the default)
 | Arrow keys | On Home, move between tiles |
 | Enter | On Home, open the tile. In Display, move the selected window |
 | Ctrl+F | Search |
+| Ctrl+I | In Display, show each monitor's label on it |
 | Down | From the search box, go to the list |
 | Left / Right | On the monitor map, pick the next monitor |
 | F5 | Refresh the list |
