@@ -2,13 +2,19 @@
 
 <h1 align="center">Bosun</h1>
 
-<p align="center">Bring a window back from a monitor you can't see.</p>
+<p align="center">Housekeeping for a Windows PC: windows, clutter, settings and disks.</p>
 
-Bosun lists the open windows on your PC, shows which monitor each one is on, and moves the one you pick to the monitor you pick. It is for the window that opened on the screen in the other room, on a display that is switched off, or on a TV that nobody is looking at.
+Bosun started as one job: bring back the window that opened on the screen in the other room, on a display that is switched off, or on a TV nobody is looking at. It now looks after the rest of the ship too:
 
-The name comes from the bosun's chair: the seat window cleaners ride down the side of a skyscraper to reach any pane.
+- **Display**: move windows between monitors, rescue windows that are off screen, and save window layouts.
+- **Hygiene**: survey, then clean, temporary files, caches and usage traces.
+- **Rigging**: stop the settings that record what you do, choose what starts with Windows, and schedule chains of jobs such as clean, then shut down.
+- **Anchors**: System Restore points before changes.
+- **Hull**: free space, disk health, big folders and drive optimizing.
 
-![Bosun with a window stuck on the left monitor](docs/screenshots/01-stuck-window.png)
+The name comes from the bosun, the deckhand who looks after a ship's rigging, anchors and hull, and from the bosun's chair window cleaners ride down the side of a skyscraper to reach any pane.
+
+![Home, with one tile for each job](docs/screenshots/00-home.png)
 
 ## Download
 
@@ -34,11 +40,7 @@ The window comes back to the monitor you picked and is brought to the front.
 
 **Bring all here** moves every window that is on another monitor, or off screen, to the monitor picked under **Move to**, in one go. The button shows how many windows that is. Minimized windows stay minimized and open on the new monitor next time.
 
-![After the move, the window is on the main display](docs/screenshots/02-brought-back.png)
-
 The map under **Move to** shows your monitors as they are arranged in Windows display settings. Click one to send windows there; the button names the monitor it will use. Point at a monitor to see its resolution, scaling and refresh rate.
-
-![Picking the monitor on the right](docs/screenshots/03-pick-a-monitor.png)
 
 **Identify** (or **Ctrl+I**) shows a large label on each monitor for a moment: **Main** on the main display and the number on the others, the same labels the map uses.
 
@@ -48,7 +50,7 @@ Search matches the window title and the program name.
 
 The button at the top right picks the colours: the Windows setting (the default), light, or dark. With the Windows setting, Bosun switches when Windows does.
 
-![Searching for a window](docs/screenshots/04-search.png)
+![Home in dark mode](docs/screenshots/05-home-dark.png)
 
 ### Hygiene
 
@@ -56,6 +58,8 @@ Hygiene clears the temporary files and usage records Windows piles up. It always
 
 1. Tick what to clean, then click **Survey**. Nothing is changed: each row shows how much it would remove.
 2. Click **Clean**. It is only enabled after a survey of the same selection, so you always see the numbers first.
+
+![Hygiene after a survey](docs/screenshots/06-hygiene.png)
 
 Each row has a risk tag (Low, Medium or High) and a shield when part of it needs administrator rights. The arrow at the bottom right of a row lists exactly which folders or registry keys it touches. Files that are in use are skipped and counted, never forced.
 
@@ -93,6 +97,23 @@ Bosun never follows a link out of the folder it is cleaning. Each file is opened
 
 ### Rigging
 
+Rigging holds Windows settings and background parts. **Stop recording** lists the settings that keep a record of what you do. Each one shows whether it is recording and has one button. Stopping asks first, and Bosun keeps the values from before (in `HKCU\Software\Bosun\Undo`), so **Turn back on** puts back exactly what was there. Changing these needs admin.
+
+![Rigging: schedules and the settings that record what you do](docs/screenshots/07-rigging.png)
+
+| Setting | What stopping it does |
+| --- | --- |
+| Prefetch and SysMain | Sets `EnablePrefetcher` and `EnableSuperfetch` to 0 and disables the SysMain service, so Windows stops recording which programs start and when. Programs may take a little longer to start. |
+| Fast Startup | Sets `HiberbootEnabled` to 0, so shutting down no longer saves the running session to disk and every start is a clean cold boot. It has no effect while hibernation is off. |
+| Hibernation | Runs `powercfg /hibernate off`, which removes `hiberfil.sys` (a copy of memory, often several GB) and also turns off Fast Startup. Turning it back on runs `powercfg /hibernate on`. |
+
+**Starts with Windows** lists what starts when you sign in: the `Run` entries for your account and for all users (64- and 32-bit), and the Startup folders. Each row shows the program and its publisher, whether it is on, and a button to turn it off or on. Bosun uses the same on/off flags as Task Manager's Startup apps page (`StartupApproved`), so it never deletes an entry and both tools always agree. Entries for all users need admin. **Show startup delays** reads Windows' own record of programs that slowed the boot (the Diagnostics-Performance log, which needs admin) and adds the last delay to each matching row.
+
+Below that are read-only lists, each filled when you click **Show**:
+
+- **Services that start automatically**: services set to Automatic that are not Microsoft's, with their publisher, program and whether they are running. A service with no publisher is tagged in orange.
+- **Scheduled tasks**: tasks outside Windows' own folder that are not Microsoft's, with their folder, publisher, program and next run, or Disabled. Some tasks are visible to administrators only.
+
 **Schedules** run a chain of steps on their own: once, every day, every week on the days you pick, or at sign-in. **New schedule** opens the editor: a name, when it runs, and the steps in order (as many as you need):
 
 | Step | Does |
@@ -109,24 +130,13 @@ Steps after Shut down, Restart or Sign out never run, and the editor says so. Ea
 
 Each schedule is a task in Task Scheduler's `\Bosun` folder that runs with your account's highest rights while you are signed in (a locked PC counts), so saving one needs admin. Bosun writes the task itself: the program is always this `Bosun.exe`, and the steps are stored only in the task, which only an administrator can change. If you move `Bosun.exe`, save its schedules again. The editor's copy is kept in `%LOCALAPPDATA%\Bosun\schedules.json`.
 
-Rigging holds Windows settings and background parts. **Stop recording** lists the settings that keep a record of what you do. Each one shows whether it is recording and has one button. Stopping asks first, and Bosun keeps the values from before (in `HKCU\Software\Bosun\Undo`), so **Turn back on** puts back exactly what was there. Changing these needs admin.
-
-| Setting | What stopping it does |
-| --- | --- |
-| Prefetch and SysMain | Sets `EnablePrefetcher` and `EnableSuperfetch` to 0 and disables the SysMain service, so Windows stops recording which programs start and when. Programs may take a little longer to start. |
-| Fast Startup | Sets `HiberbootEnabled` to 0, so shutting down no longer saves the running session to disk and every start is a clean cold boot. It has no effect while hibernation is off. |
-| Hibernation | Runs `powercfg /hibernate off`, which removes `hiberfil.sys` (a copy of memory, often several GB) and also turns off Fast Startup. Turning it back on runs `powercfg /hibernate on`. |
-
-**Starts with Windows** lists what starts when you sign in: the `Run` entries for your account and for all users (64- and 32-bit), and the Startup folders. Each row shows the program and its publisher, whether it is on, and a button to turn it off or on. Bosun uses the same on/off flags as Task Manager's Startup apps page (`StartupApproved`), so it never deletes an entry and both tools always agree. Entries for all users need admin. **Show startup delays** reads Windows' own record of programs that slowed the boot (the Diagnostics-Performance log, which needs admin) and adds the last delay to each matching row.
-
-Below that are read-only lists, each filled when you click **Show**:
-
-- **Services that start automatically**: services set to Automatic that are not Microsoft's, with their publisher, program and whether they are running. A service with no publisher is tagged in orange.
-- **Scheduled tasks**: tasks outside Windows' own folder that are not Microsoft's, with their folder, publisher, program and next run, or Disabled. Some tasks are visible to administrators only.
+![The schedule editor](docs/screenshots/08-schedule.png)
 
 ### Anchors
 
 Anchors makes System Restore points, so a change can be undone from Windows' own **System Restore**. **Make a restore point** creates one (needs admin). Hygiene has a **Make a restore point first** box, ticked by default whenever a Medium or High item is selected.
+
+![Anchors, with the list of restore points](docs/screenshots/09-anchors.png)
 
 **Show restore points** lists the existing ones, newest first, with what made them and how much space System Restore uses (reading the list needs admin, so it waits for the button). **Open System Restore** starts Windows' own tool to roll back.
 
@@ -137,6 +147,8 @@ Anchors makes System Restore points, so a change can be undone from Windows' own
 ### Hull
 
 Hull is about the disks. **Drives** shows one bar per drive with its free space, size, file system and whether it is an SSD or a hard disk; the bar turns orange below 10% free. **Optimize** on a drive runs Windows' own `defrag`: a retrim (`/L`) on an SSD, or `/O` on a hard disk (needs admin). The Home tile shows the system drive's free space.
+
+![Hull: drives, disk health and system files](docs/screenshots/10-hull.png)
 
 **Disk health** lists each physical disk (model, NVMe/SATA/USB, SSD or hard disk, size) with the health Windows reports for it. **Show wear and temperature** reads the disks' reliability counters (needs admin): how worn an SSD is, its temperature, hours powered on and any unrecoverable read errors. Some disks, especially USB and virtual ones, report none.
 
@@ -183,7 +195,17 @@ The list also refreshes each time you switch back to Bosun.
 build.cmd
 ```
 
-It uses the C# compiler that comes with Windows (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`), so there is nothing to install. It draws the icon from `src/Logo.cs` with `src/MakeIcon.cs`, then compiles `src/Bosun.cs` into `Bosun.exe`.
+It uses the C# compiler that comes with Windows (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`), so there is nothing to install. It draws the icon from `src/Logo.cs` with `src/MakeIcon.cs`, then compiles the files in `src/` into `Bosun.exe`, referencing only assemblies and Windows Runtime metadata that are part of Windows.
+
+| File | Holds |
+| --- | --- |
+| `Bosun.cs` | Win32 calls, settings, theme, shared controls, the entry point |
+| `Shell.cs` | The window frame and Home |
+| `Display.cs` | Display, Identify and window layouts |
+| `Hygiene.cs` | Hygiene: the safe file and registry cleaning, every cleaner, the page |
+| `Elevation.cs` | The admin helper and its pipe |
+| `Rigging.cs`, `Startup.cs`, `Glance.cs`, `Schedule.cs` | Rigging: switches, startup entries, the read-only lists, schedules |
+| `Anchors.cs`, `Hull.cs`, `Logbook.cs` | Anchors, Hull and the logbook |
 
 ## License
 
