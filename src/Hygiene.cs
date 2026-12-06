@@ -86,6 +86,7 @@ static class Cleaners
         new TempFilesCleaner(),
         new PrefetchCleaner(),
         new RecentItemsCleaner(),
+        new ClipboardCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -433,6 +434,68 @@ class RecentItemsCleaner : Cleaner
             FileClean.ClearContents(d, ctx, r, null, new[] { "desktop.ini" });
         }
         if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "item is", "items are") + " in use and will be left.");
+    }
+}
+
+class ClipboardCleaner : Cleaner
+{
+    [DllImport("user32.dll", SetLastError = true)] static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool EmptyClipboard();
+    [DllImport("user32.dll", SetLastError = true)] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern int CountClipboardFormats();
+
+    public override string Id { get { return "hygiene.clipboard"; } }
+    public override string Name { get { return "Clipboard"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "What is copied now, and the Win+V clipboard history"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details
+    {
+        get { return new[] { "The current clipboard, through the Windows clipboard API", "Win+V history, when it is turned on. Pinned history items are kept by Windows." }; }
+    }
+
+    // The history API is WinRT; it needs Windows 10 1809 or later and an STA thread.
+    static bool HistoryOn()
+    {
+        try { return Windows.ApplicationModel.DataTransfer.Clipboard.IsHistoryEnabled(); }
+        catch { return false; }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        bool history = HistoryOn();
+        if (ctx.Survey)
+        {
+            if (CountClipboardFormats() > 0) r.Items++;
+            if (history) { r.Items++; r.Note("Win+V history is on and will be cleared, except pinned items."); }
+            else r.Note("Win+V history is off.");
+            return;
+        }
+
+        bool emptied = false;
+        for (int i = 0; i < 10 && !emptied; i++)
+        {
+            // Another program may hold the clipboard for a moment; try again briefly.
+            if (OpenClipboard(IntPtr.Zero))
+            {
+                try { emptied = EmptyClipboard(); }
+                finally { CloseClipboard(); }
+            }
+            if (!emptied) Thread.Sleep(50);
+        }
+        if (emptied) r.Items++;
+        else { r.Skipped++; r.Note("Another program was holding the clipboard."); }
+
+        if (history)
+        {
+            try
+            {
+                if (Windows.ApplicationModel.DataTransfer.Clipboard.ClearHistory()) r.Items++;
+                else r.Note("Windows did not clear the history.");
+            }
+            catch (Exception ex) { r.Note("The history could not be cleared (" + ex.GetType().Name + ")."); }
+        }
     }
 }
 

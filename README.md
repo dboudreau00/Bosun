@@ -62,6 +62,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Temporary files | The contents of your temp folder and the Windows temp folder. **Keep files from the last 24 hours** is on by default, so an installer waiting on a restart keeps its files; turn it off to clear everything that is not in use. |
 | Prefetch data | The `*.pf` and `*.db` files in `%WINDIR%\Prefetch`, which record which programs ran and when. Windows rebuilds them as programs start. Needs admin. |
 | Recent items and jump lists | The shortcuts in `%APPDATA%\Microsoft\Windows\Recent` (including the jump lists in Start and the taskbar) and Office's recent list. Items pinned to a jump list go too, which is why it is Medium and off by default. Settings and saved sign-ins are not touched. |
+| Clipboard | Whatever is copied now, and the Win+V clipboard history when it is turned on. Windows keeps pinned history items. |
 
 **Admin rights.** Bosun itself runs as you. The first time a survey or clean includes a part that needs admin, Windows asks once (UAC), and Bosun starts a second copy of itself with admin rights for the rest of the session. That copy only accepts the names of Bosun's own built-in items over a private channel, never paths or commands, and it closes when Bosun closes. If you say no, the parts that need admin are skipped and the rest still runs.
 
