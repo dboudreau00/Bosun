@@ -277,6 +277,34 @@ class FolderRow : Control
     }
 }
 
+// Windows' own big files at the drive roots, measured without opening them.
+static class SystemFiles
+{
+    public static List<GlanceLine> Read()
+    {
+        var list = new List<GlanceLine>();
+        foreach (DriveInfo d in DriveInfo.GetDrives())
+        {
+            try { if (!d.IsReady || d.DriveType != DriveType.Fixed) continue; } catch { continue; }
+            Add(list, d, "pagefile.sys", "Virtual memory. Windows sizes it; changing it is in System Properties, Advanced.");
+            Add(list, d, "hiberfil.sys", "Hibernation. Turning hibernation off in Rigging removes it.");
+            Add(list, d, "swapfile.sys", "Used by Store apps. Windows manages it.");
+        }
+        return list;
+    }
+
+    static void Add(List<GlanceLine> list, DriveInfo d, string name, string what)
+    {
+        try
+        {
+            var f = new FileInfo(Path.Combine(d.RootDirectory.FullName, name));
+            if (!f.Exists) return;
+            list.Add(new GlanceLine { Title = name + "  (" + d.Name.TrimEnd('\\') + ")", Detail = what, State = Format.Bytes(f.Length) });
+        }
+        catch { }
+    }
+}
+
 class HullPage : DeckPage
 {
     protected readonly Panel scroll = new Panel();
@@ -292,6 +320,9 @@ class HullPage : DeckPage
     readonly Label where = new Label();
     readonly List<FolderRow> folderRows = new List<FolderRow>();
     FolderScan current;
+    readonly Label sysHeading = new Label();
+    readonly FlatButton toRigging = new FlatButton();
+    readonly List<GlanceRow> sysRows = new List<GlanceRow>();
     string shown;
     Thread scanner;
     protected bool busy;
@@ -342,6 +373,16 @@ class HullPage : DeckPage
         scroll.Controls.Add(scan);
         scroll.Controls.Add(up);
         scroll.Controls.Add(where);
+        sysHeading.Text = "System files";
+        Heading(sysHeading);
+        toRigging.Outline = true;
+        toRigging.Text = "Hibernation settings";
+        toRigging.Font = Theme.Small;
+        toRigging.Height = Theme.S(28);
+        toRigging.Width = TextRenderer.MeasureText(toRigging.Text, toRigging.Font).Width + Theme.S(26);
+        toRigging.Click += delegate { IDeck r = Decks.Find("rigging"); if (r != null) Host.Open(r); };
+        scroll.Controls.Add(toRigging);
+        foreach (GlanceLine l in SystemFiles.Read()) { var row = new GlanceRow(l); sysRows.Add(row); scroll.Controls.Add(row); }
         Controls.Add(scroll);
         LoadHealth();
     }
@@ -513,6 +554,11 @@ class HullPage : DeckPage
         counters.Location = new Point(w - Theme.S(30) - counters.Width, y + Theme.S(4));
         y += Theme.S(34);
         foreach (GlanceRow r in healthRows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
+        y += Theme.S(8);
+        sysHeading.SetBounds(Theme.S(16), y, w - Theme.S(48) - toRigging.Width, Theme.S(30));
+        toRigging.Location = new Point(w - Theme.S(30) - toRigging.Width, y + Theme.S(4));
+        y += Theme.S(34);
+        foreach (GlanceRow r in sysRows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
         y += Theme.S(8);
         bigHeading.SetBounds(Theme.S(16), y, w - Theme.S(48) - scan.Width, Theme.S(30));
         scan.Location = new Point(w - Theme.S(30) - scan.Width, y + Theme.S(4));
