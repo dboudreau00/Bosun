@@ -109,6 +109,7 @@ static class Cleaners
         new ComponentStoreCleaner(),
         new UserAssistCleaner(),
         new RecentDocsCleaner(),
+        new ActivityHistoryCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1477,6 +1478,31 @@ class RecentDocsCleaner : Cleaner
         RegClean.ClearKey(Explorer + @"\RecentDocs", true, ctx, r);
         RegClean.ClearKey(Explorer + @"\ComDlg32\OpenSavePidlMRU", true, ctx, r);
         RegClean.ClearKey(Explorer + @"\ComDlg32\LastVisitedPidlMRU", false, ctx, r);
+    }
+}
+
+class ActivityHistoryCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.activity"; } }
+    public override string Name { get { return "Activity history"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "Windows' timeline of apps, files and sites you used"; } }
+    public override string Warning { get { return "The Connected Devices service keeps it open; it is freed after you sign out."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+    static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ConnectedDevicesPlatform"); } }
+    public override string[] Details { get { return new[] { @"%LOCALAPPDATA%\ConnectedDevicesPlatform\*\ActivitiesCache.db*" }; } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User || !Directory.Exists(Dir)) return;
+        string[] subs;
+        try { subs = Directory.GetDirectories(Dir); } catch { return; }
+        foreach (string s in subs)
+        {
+            try { if ((File.GetAttributes(s) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
+            FileClean.DeleteTopFiles(s, new[] { "ActivitiesCache.db*" }, ctx, r);
+        }
+        if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " held by Windows and will be left until you sign out.");
     }
 }
 

@@ -81,6 +81,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Old Windows components | Superseded component versions kept after updates, removed with `DISM /StartComponentCleanup`. The survey runs DISM's own analysis. It is slow, and installed updates cannot be uninstalled afterwards, so it is Medium and off by default. Needs admin. |
 | Program use counts (UserAssist) | The `Count` values under `UserAssist`, where Explorer records how often and when each program and shortcut was opened. |
 | Recent files lists | `RecentDocs`, and the `OpenSavePidlMRU` and `LastVisitedPidlMRU` lists behind the Open and Save dialogs of every program. |
+| Activity history | Windows' timeline database (`ActivitiesCache.db`) of apps, files and sites used. The service that keeps it is usually holding it, so it is often freed only after you sign out; Medium and off by default. |
 
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 
