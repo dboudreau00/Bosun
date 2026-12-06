@@ -19,7 +19,13 @@ Get `Bosun.exe` from the [latest release](https://github.com/dboudreau00/Bosun/r
 
 ## Use
 
-1. Open Bosun. Windows that are not on your main display are listed first, with an orange tag that says where they are.
+Bosun opens on **Home**, with one tile for each job. Each tile shows a live status, such as how many windows are away from your main display. Click a tile, or press **Enter** on it, to open that job. The back arrow or **Esc** returns to Home. To open a job directly from a shortcut, give its name on the command line: `Bosun.exe display`.
+
+When a window is off your main display, the **Display** tile says so in orange and already has focus, so **Enter** goes straight to it.
+
+### Display
+
+1. Windows that are not on your main display are listed first, with an orange tag that says where they are.
 2. The first window is already selected. Pick another one if needed, or type in the search box to find it.
 3. Under **Move to**, the main display is already selected. Click another monitor on the map if you want it there instead.
 4. Click the button or press **Enter**. Double-clicking a window works too.
@@ -42,9 +48,11 @@ The button at the top right picks the colours: the Windows setting (the default)
 
 | Key | Does |
 | --- | --- |
-| Enter | Move the selected window |
+| Ctrl+1 to Ctrl+9 | Open the job with that number on Home |
+| Esc or Alt+Left | Back to Home (in Display, clears the search first) |
+| Arrow keys | On Home, move between tiles |
+| Enter | On Home, open the tile. In Display, move the selected window |
 | Ctrl+F | Search |
-| Esc | Clear the search |
 | Down | From the search box, go to the list |
 | Left / Right | On the monitor map, pick the next monitor |
 | F5 | Refresh the list |
