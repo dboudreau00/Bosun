@@ -85,6 +85,7 @@ static class Cleaners
     {
         new TempFilesCleaner(),
         new PrefetchCleaner(),
+        new RecentItemsCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -203,6 +204,12 @@ static class FileClean
     // changed after it. In a survey, only counts.
     public static void ClearContents(string path, CleanContext ctx, CleanResult r, DateTime? cutoffUtc)
     {
+        ClearContents(path, ctx, r, cutoffUtc, null);
+    }
+
+    // keepNames: file names to leave wherever they are (e.g. desktop.ini, which holds a folder's display name).
+    public static void ClearContents(string path, CleanContext ctx, CleanResult r, DateTime? cutoffUtc, string[] keepNames)
+    {
         string why;
         string root = SafeRoot(path, out why);
         if (root == null) { if (why != null && Directory.Exists(path)) r.Note("Skipped: " + why + "."); return; }
@@ -231,6 +238,7 @@ static class FileClean
                 if (isDir && !isLink) { stack.Push(e.FullName); dirs.Add(e.FullName); continue; }
 
                 if (cutoffUtc.HasValue && Newer(e, cutoffUtc.Value)) continue;
+                if (keepNames != null && Array.IndexOf(keepNames, e.Name.ToLowerInvariant()) >= 0) continue;
                 long size = 0;
                 if (!isDir && !isLink) { try { size = ((FileInfo)e).Length; } catch { } }
                 if (ctx.Survey) { r.Items++; r.Bytes += size; continue; }
@@ -377,6 +385,54 @@ class PrefetchCleaner : Cleaner
         ctx.Report("Prefetch data");
         FileClean.DeleteTopFiles(Dir, new[] { "*.pf", "*.db" }, ctx, r);
         if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " in use and will be left.");
+    }
+}
+
+class RecentItemsCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.roaming-traces"; } }
+    public override string Name { get { return "Recent items and jump lists"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "Recently opened files and folders, and the jump lists in Start and the taskbar"; } }
+    public override string Warning { get { return "Items pinned to jump lists are removed too."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+
+    static string AppData { get { return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData); } }
+    static string[] Dirs
+    {
+        get
+        {
+            return new[]
+            {
+                Path.Combine(AppData, @"Microsoft\Windows\Recent"),
+                Path.Combine(AppData, @"Microsoft\Office\Recent"),
+            };
+        }
+    }
+
+    public override string[] Details
+    {
+        get
+        {
+            return new[]
+            {
+                @"%APPDATA%\Microsoft\Windows\Recent, including AutomaticDestinations and CustomDestinations",
+                @"%APPDATA%\Microsoft\Office\Recent",
+                "Your settings and saved sign-ins are not touched.",
+            };
+        }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        foreach (string d in Dirs)
+        {
+            if (!Directory.Exists(d)) continue;
+            ctx.Report("Recent items: " + Path.GetFileName(Path.GetDirectoryName(d)) + "\\" + Path.GetFileName(d));
+            FileClean.ClearContents(d, ctx, r, null, new[] { "desktop.ini" });
+        }
+        if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "item is", "items are") + " in use and will be left.");
     }
 }
 
