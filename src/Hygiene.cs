@@ -1909,6 +1909,13 @@ class HygienePage : DeckPage
     public override IButtonControl Accept { get { return null; } }
     public override void FocusFirst() { if (rows.Count > 0) rows[0].Focus(); }
 
+    public override string BusyWith
+    {
+        get { return worker != null && running != null && !running.Survey ? "Cleaning is running." : null; }
+    }
+
+    public override void Leaving() { if (worker != null) Stop(); }
+
     public override void ApplyTheme()
     {
         base.ApplyTheme();
@@ -2010,7 +2017,7 @@ class HygienePage : DeckPage
         foreach (CleanRow r in rows) if (r.Checked) chosen.Add(r);
         var ctx = new CleanContext { Survey = surveyOnly, User = true };
         foreach (CleanRow r in chosen) foreach (CleanOption o in r.C.Options) ctx.Options[o.Key] = o.Value;
-        ctx.Progress = text => BeginInvoke((Action)(() => { summary.Text = text; }));
+        ctx.Progress = text => Post((Action)(() => { summary.Text = text; }));
         running = ctx;
 
         foreach (CleanRow r in chosen) { r.Busy = surveyOnly ? "Counting..." : "Waiting..."; r.Invalidate(); }
@@ -2028,26 +2035,27 @@ class HygienePage : DeckPage
             {
                 bool made;
                 string line = Anchors.Drop(true, out made);
-                BeginInvoke((Action)(() => { anchorLine = line; summary.Text = line; }));
+                Post((Action)(() => { anchorLine = line; summary.Text = line; }));
             }
             foreach (CleanRow r in chosen)
             {
                 var res = new CleanResult { Id = r.C.Id };
                 CleanRow row = r;
-                BeginInvoke((Action)(() => { row.Busy = surveyOnly ? "Counting..." : "Cleaning..."; row.Invalidate(); }));
+                Post((Action)(() => { row.Busy = surveyOnly ? "Counting..." : "Cleaning..."; row.Invalidate(); }));
                 try { Runner.RunOne(r.C, ctx, res); }
                 catch (OperationCanceledException) { cancelled = true; }
                 catch (Exception ex) { res.Error = ex.Message; }
                 results[r.C.Id] = res;
                 CleanResult done = res;
-                BeginInvoke((Action)(() => row.SetResult(done, !surveyOnly)));
+                Post((Action)(() => row.SetResult(done, !surveyOnly)));
                 if (cancelled) break;
             }
-            BeginInvoke((Action)(() => Finished(surveyOnly, sel, results, cancelled, chosen)));
+            Post((Action)(() => Finished(surveyOnly, sel, results, cancelled, chosen)));
         });
         worker.IsBackground = true;
         worker.SetApartmentState(ApartmentState.STA);   // the UAC prompt for the admin helper
         worker.Start();
+        Changed();
     }
 
     bool ConfirmHighRisk()
@@ -2077,6 +2085,7 @@ class HygienePage : DeckPage
     {
         worker = null;
         running = null;
+        Changed();
         foreach (CleanRow r in chosen) if (!results.ContainsKey(r.C.Id)) { r.Busy = null; r.Invalidate(); }
         long bytes = 0, items = 0, skipped = 0; int admin = 0, failed = 0;
         foreach (CleanResult res in results.Values)

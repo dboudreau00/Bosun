@@ -51,6 +51,21 @@ abstract class DeckPage : Panel
     public virtual void ApplyChrome() { }
     // Keys the page wants before the frame's own (Esc to go Home, Ctrl+1..9).
     public virtual bool HandleKey(KeyEventArgs e) { return false; }
+
+    // What the page is changing right now, or null. While set, the frame stays on this page.
+    public virtual string BusyWith { get { return null; } }
+    // The page is about to be left: stop read-only work (its results will be dropped anyway).
+    public virtual void Leaving() { }
+    public event EventHandler BusyChanged;
+    protected void Changed() { if (BusyChanged != null) BusyChanged(this, EventArgs.Empty); }
+
+    // Hands a job's result to the UI thread, or drops it if the page has been closed meanwhile.
+    // A job that outlives its page must never take Bosun down with it.
+    public void Post(Action a)
+    {
+        try { if (!IsDisposed && IsHandleCreated) BeginInvoke(a); }
+        catch (InvalidOperationException) { }   // includes ObjectDisposedException
+    }
 }
 
 // A deck tile on Home: glyph, name, live status and its Ctrl+N shortcut.
@@ -229,6 +244,9 @@ class MainForm : Form
     readonly FlatButton backButton = new FlatButton();
     readonly FlatButton themeButton = new FlatButton();
     readonly ToolTip tips = Theme.Tip();
+    readonly Label notice = new Label();
+    readonly Timer noticeTimer = new Timer { Interval = 5000 };
+    bool closeWhenIdle;
     IDeck deck;          // null on Home
     DeckPage page;
 
@@ -254,8 +272,15 @@ class MainForm : Form
         tips.SetToolTip(backButton, "Home (Esc)");
         themeButton.Size = new Size(Theme.S(36), Theme.S(36));
         themeButton.Click += delegate { CycleTheme(); };
+        notice.AutoSize = false;
+        notice.AutoEllipsis = true;
+        notice.Font = Theme.Small;
+        notice.TextAlign = ContentAlignment.MiddleRight;
+        notice.Visible = false;
+        noticeTimer.Tick += delegate { noticeTimer.Stop(); notice.Visible = false; };
         header.Controls.Add(backButton);
         header.Controls.Add(themeButton);
+        header.Controls.Add(notice);
 
         content.Dock = DockStyle.Fill;
         Controls.Add(content);
@@ -273,10 +298,15 @@ class MainForm : Form
     public DeckPage Page { get { return page; } }
     public ToolTip Tips { get { return tips; } }
 
-    public void GoHome() { Show(null, new HomePage(this)); }
+    public void GoHome()
+    {
+        if (!CanLeave()) return;
+        Show(null, new HomePage(this));
+    }
 
     public void Open(IDeck d)
     {
+        if (!CanLeave()) return;
         if (Decks.Find(d.Id) != null) Settings.Set("LastDeck", d.Id);
         Show(d, d.CreatePage(this));
     }
@@ -292,6 +322,7 @@ class MainForm : Form
         }
         deck = d;
         page = p;
+        page.BusyChanged += delegate { UpdateBack(); };
         foreach (Control c in page.HeaderControls) header.Controls.Add(c);
         content.Controls.Add(page);
         AcceptButton = page.Accept;
@@ -303,6 +334,60 @@ class MainForm : Form
         header.Invalidate();
         page.Reload();
         if (IsHandleCreated) { page.ApplyChrome(); page.FocusFirst(); }
+        UpdateBack();
+    }
+
+    // While the page is changing something (a clean, a switch, a restore point...), Bosun stays on it.
+    bool CanLeave()
+    {
+        if (page == null) return true;
+        string why = page.BusyWith;
+        if (why != null) { Notice(why + " Back works again when it finishes."); return false; }
+        page.Leaving();
+        return true;
+    }
+
+    void Notice(string text)
+    {
+        notice.Text = text;
+        notice.ForeColor = Theme.WarmText;
+        notice.BackColor = Theme.Surface;
+        notice.Visible = true;
+        LayoutHeader();
+        notice.BringToFront();
+        noticeTimer.Stop();
+        noticeTimer.Start();
+    }
+
+    void UpdateBack()
+    {
+        bool busy = page != null && page.BusyWith != null;
+        backButton.Enabled = !busy;
+        tips.SetToolTip(backButton, busy ? "Available when the current job finishes" : "Home (Esc)");
+        if (!busy && closeWhenIdle) BeginInvoke((Action)Close);
+    }
+
+    // Closing during a clean asks first; "Stop and close" lets the job stop at a safe point, then closes.
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        string why = page != null ? page.BusyWith : null;
+        if (why != null && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            if (closeWhenIdle) return;
+            if (ConfirmDialog.Ask(this, "Close Bosun?", new[]
+                {
+                    why,
+                    "Stop and close stops it at the next safe point, then closes. Anything already cleaned stays cleaned, and a free-space wipe removes its own files first.",
+                }, "Stop and close"))
+            {
+                closeWhenIdle = true;
+                page.Leaving();
+                Notice("Stopping, then closing...");
+            }
+            return;
+        }
+        base.OnFormClosing(e);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -392,6 +477,7 @@ class MainForm : Form
     {
         int mid = header.Height / 2;
         backButton.Location = new Point(Theme.S(14), mid - backButton.Height / 2);
+        notice.SetBounds(Theme.S(200), mid - Theme.S(12), Math.Max(10, header.Width - Theme.S(270)), Theme.S(24));
         int right = header.Width - Theme.S(20);
         themeButton.Location = new Point(right - themeButton.Width, mid - themeButton.Height / 2);
         right = themeButton.Left - Theme.S(4);

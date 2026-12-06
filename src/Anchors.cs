@@ -196,6 +196,9 @@ class AnchorsPage : DeckPage
     readonly FlatButton restore = new FlatButton();
     readonly Panel list = new Panel();
     bool busy;
+    string changing;
+
+    public override string BusyWith { get { return changing; } }
 
     public AnchorsPage(MainForm host) : base(host)
     {
@@ -266,16 +269,16 @@ class AnchorsPage : DeckPage
     void Drop()
     {
         if (busy) return;
-        busy = true;
+        busy = true; changing = "A restore point is being made."; Changed();
         drop.Enabled = false;
         result.Text = "Making a restore point...";
         var t = new Thread(() =>
         {
             bool made;
             string line = Anchors.Drop(false, out made);
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
-                busy = false;
+                busy = false; changing = null; Changed();
                 drop.Enabled = true;
                 result.Text = line;
                 result.ForeColor = made ? Theme.OkText : Theme.Text;
@@ -300,7 +303,7 @@ class AnchorsPage : DeckPage
             var r = new CleanResult { Id = "anchors.list" };
             try { Runner.RunOne(Anchors.Find("anchors.list"), ctx, r); }
             catch (Exception ex) { r.Error = ex.Message; }
-            BeginInvoke((Action)(() => { busy = false; show.Enabled = true; Fill(r); }));
+            Post((Action)(() => { busy = false; show.Enabled = true; Fill(r); }));
         });
         t.IsBackground = true;
         t.SetApartmentState(ApartmentState.STA);

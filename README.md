@@ -68,6 +68,8 @@ Hygiene clears the temporary files and usage records Windows piles up. It always
 
 Each row has a risk tag (Low, Medium or High) and a shield when part of it needs administrator rights. The arrow at the bottom right of a row lists exactly which folders or registry keys it touches. Files that are in use are skipped and counted, never forced.
 
+While a clean runs, Bosun stays on the Hygiene page: Back, Esc and the shortcuts wait until it finishes (**Stop** ends it early at a safe point). Closing the window asks first, and **Stop and close** lets the clean stop safely before Bosun closes. The same goes for anything else that changes the PC: a setting, a startup entry, a schedule, a restore point or Optimize. A survey or a scan never holds the page.
+
 | Item | What it removes |
 | --- | --- |
 | Temporary files | The contents of your temp folder and the Windows temp folder. **Keep files from the last 24 hours** is on by default, so an installer waiting on a restart keeps its files; turn it off to clear everything that is not in use. |

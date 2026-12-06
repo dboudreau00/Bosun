@@ -363,6 +363,10 @@ class HullPage : DeckPage
     string shown;
     Thread scanner;
     protected bool busy;
+    string changing;
+
+    public override string BusyWith { get { return changing; } }
+    public override void Leaving() { if (scanner != null && current != null) current.Cancel = true; }
 
     public HullPage(MainForm host) : base(host)
     {
@@ -446,7 +450,7 @@ class HullPage : DeckPage
             string error = null;
             try { lines = DiskHealth.Read(extra); }
             catch (Exception ex) { lines = new List<GlanceLine>(); error = ex.Message; }
-            if (IsHandleCreated) BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
                 foreach (GlanceRow r in healthRows) { scroll.Controls.Remove(r); r.Dispose(); }
                 healthRows.Clear();
@@ -464,7 +468,7 @@ class HullPage : DeckPage
     void Optimize(DriveBar bar)
     {
         if (busy) return;
-        busy = true;
+        busy = true; changing = "A drive is being optimized."; Changed();
         bar.Button.Enabled = false;
         string letter = bar.Drive.Name.Substring(0, 1);
         bar.Note = (bar.Ssd ? "Retrimming " : "Optimizing ") + letter + ":...";
@@ -477,9 +481,9 @@ class HullPage : DeckPage
             var res = new CleanResult { Id = "hull.retrim" };
             try { Runner.RunOne(new DriveOptimize(), ctx, res); }
             catch (Exception ex) { res.Error = ex.Message; }
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
-                busy = false;
+                busy = false; changing = null; Changed();
                 bar.Button.Enabled = true;
                 if (res.NeedsAdmin) { bar.Note = Helper.Declined ? "Admin was declined, so nothing ran." : "Optimizing needs admin."; bar.NoteBad = true; }
                 else if (res.Error != null) { bar.Note = res.Error; bar.NoteBad = true; }
@@ -504,7 +508,7 @@ class HullPage : DeckPage
             if (d.Drive.DriveType == DriveType.Fixed || d.Drive.DriveType == DriveType.Removable)
                 menu.Items.Add("Drive " + root.TrimEnd('\\'), null, delegate { StartScan(root); });
         }
-        menu.Closed += delegate { BeginInvoke((Action)(() => menu.Dispose())); };
+        menu.Closed += delegate { Post((Action)(() => menu.Dispose())); };
         menu.Show(scan, new Point(0, scan.Height));
     }
 
@@ -515,14 +519,14 @@ class HullPage : DeckPage
         current = s;
         scan.Text = "Stop";
         where.Text = "Scanning " + root + "...";
-        s.Progress = text => BeginInvoke((Action)(() => { where.Text = "Scanning " + root + ": " + text; }));
+        s.Progress = text => Post((Action)(() => { where.Text = "Scanning " + root + ": " + text; }));
         scanner = new Thread(() =>
         {
             long total = 0;
             bool stopped = false;
             try { total = s.Run(); }
             catch (OperationCanceledException) { stopped = true; }
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
                 scanner = null;
                 scan.Text = "Scan...";
@@ -585,7 +589,7 @@ class HullPage : DeckPage
             var res = new CleanResult { Id = "hull.health" };
             try { Runner.RunOne(new DiskCounters(), ctx, res); }
             catch (Exception ex) { res.Error = ex.Message; }
-            BeginInvoke((Action)(() =>
+            Post((Action)(() =>
             {
                 busy = false;
                 counters.Enabled = true;
