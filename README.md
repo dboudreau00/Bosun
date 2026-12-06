@@ -1,0 +1,75 @@
+<p align="center"><img src="docs/logo.png" width="96" alt="Bosun logo"></p>
+
+<h1 align="center">Bosun</h1>
+
+<p align="center">Bring a window back from a monitor you can't see.</p>
+
+Bosun lists the open windows on your PC, shows which monitor each one is on, and moves the one you pick to the monitor you pick. It is for the window that opened on the screen in the other room, on a display that is switched off, or on a TV that nobody is looking at.
+
+The name comes from the bosun's chair: the seat window cleaners ride down the side of a skyscraper to reach any pane.
+
+![Bosun with a window stuck on the left monitor](docs/screenshots/01-stuck-window.png)
+
+## Download
+
+Get `Bosun.exe` from the [latest release](https://github.com/dboudreau00/Bosun/releases/latest). It is one 77 KB file with no installer and nothing to set up.
+
+- Windows 10 or 11, 64-bit. It runs on the .NET Framework 4.8 that ships with Windows.
+- The file is not code-signed, so SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. Each release lists the file's SHA-256 so you can check it first.
+
+## Use
+
+1. Open Bosun. Windows that are not on your main display are listed first, with an orange tag that says where they are.
+2. The first window is already selected. Pick another one if needed, or type in the search box to find it.
+3. Under **Move to**, the main display is already selected. Click another monitor on the map if you want it there instead.
+4. Click the button or press **Enter**. Double-clicking a window works too.
+
+The window comes back to the monitor you picked and is brought to the front.
+
+![After the move, the window is on the main display](docs/screenshots/02-brought-back.png)
+
+The map under **Move to** shows your monitors as they are arranged in Windows display settings. Click one to send windows there; the button names the monitor it will use.
+
+![Picking the monitor on the right](docs/screenshots/03-pick-a-monitor.png)
+
+Search matches the window title and the program name.
+
+![Searching for a window](docs/screenshots/04-search.png)
+
+## Keyboard
+
+| Key | Does |
+| --- | --- |
+| Enter | Move the selected window |
+| Ctrl+F | Search |
+| Esc | Clear the search |
+| Down | From the search box, go to the list |
+| Left / Right | On the monitor map, pick the next monitor |
+| F5 | Refresh the list |
+
+The list also refreshes each time you switch back to Bosun.
+
+## What a move does
+
+- A minimized window is restored first.
+- A maximized window comes back maximized on the new monitor.
+- Any other window keeps its size, shrunk only if it is bigger than the new monitor, and is centred there.
+- Bosun itself always opens on the main display.
+
+## Limits
+
+- Windows will not let a normal program move a window that runs as administrator. Bosun says so when it happens; right-click `Bosun.exe` and choose **Run as administrator** for those.
+- Bosun has no settings, writes no files and makes no network connections. It does not stay running: open it when you need it.
+- Not tested with games in exclusive full screen.
+
+## Build
+
+```
+build.cmd
+```
+
+It uses the C# compiler that comes with Windows (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`), so there is nothing to install. It draws the icon from `src/Logo.cs` with `src/MakeIcon.cs`, then compiles `src/Bosun.cs` into `Bosun.exe`.
+
+## License
+
+[MIT](LICENSE)
