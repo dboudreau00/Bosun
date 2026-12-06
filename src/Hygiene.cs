@@ -1565,6 +1565,7 @@ class HygienePage : DeckPage
         }
 
         lastWasClean = !surveyOnly;
+        if (!surveyOnly) foreach (KeyValuePair<string, CleanResult> kv in results) Logbook.Write(kv.Key, Logbook.Result(kv.Value) + (cancelled ? " (stopped)" : ""));
         string text;
         if (surveyOnly)
         {

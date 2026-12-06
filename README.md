@@ -96,6 +96,10 @@ Anchors makes System Restore points, so a change can be undone from Windows' own
 - If System Protection is off for the system drive, Bosun says so and does not turn it on.
 - Windows makes at most one restore point a day by default. When it skips one, Bosun says so rather than claiming it worked.
 
+### Logbook
+
+The **Logbook** link under the tiles on Home (or `Bosun.exe logbook`) opens an optional record of what Bosun did. It is off by default. When on, each action adds one line to `%LOCALAPPDATA%\Bosun\logbook.txt`, for example `2026-12-05T21:14:03Z hygiene.temp-files ok 812 items 1.7 GB in-use 14`. It holds counts and sizes only: never file names, window titles or registry values. **Clear** deletes the file.
+
 ## Keyboard
 
 | Key | Does |
@@ -122,7 +126,7 @@ The list also refreshes each time you switch back to Bosun.
 ## Limits
 
 - Windows will not let a normal program move a window that runs as administrator. Bosun says so when it happens; right-click `Bosun.exe` and choose **Run as administrator** for those.
-- Bosun keeps its settings (colours, the Hygiene selection and options, when it last cleaned) in the registry under `HKCU\Software\Bosun`. It writes no files of its own and makes no network connections. It does not stay running: open it when you need it.
+- Bosun keeps its settings (colours, the Hygiene selection and options, when it last cleaned, and the values saved by Stop recording) in the registry under `HKCU\Software\Bosun`. The only file it writes of its own is the logbook, and only when you turn the logbook on. It makes no network connections. It does not stay running: open it when you need it.
 - Not tested with games in exclusive full screen.
 
 ## Build
