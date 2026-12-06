@@ -81,6 +81,7 @@ Rigging holds Windows settings and background parts. **Stop recording** lists th
 | Setting | What stopping it does |
 | --- | --- |
 | Prefetch and SysMain | Sets `EnablePrefetcher` and `EnableSuperfetch` to 0 and disables the SysMain service, so Windows stops recording which programs start and when. Programs may take a little longer to start. |
+| Fast Startup | Sets `HiberbootEnabled` to 0, so shutting down no longer saves the running session to disk and every start is a clean cold boot. It has no effect while hibernation is off. |
 
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 

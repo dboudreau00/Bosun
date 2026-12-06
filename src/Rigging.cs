@@ -87,6 +87,7 @@ static class Switches
     public static readonly Switch[] All =
     {
         new PrefetchSwitch(),
+        new FastStartupSwitch(),
     };
 
     public static Switch Find(string id)
@@ -160,6 +161,52 @@ class PrefetchSwitch : Switch
         string o;
         if (Tool.Run("sc.exe", "config SysMain start= " + mode, 30000, out o) != 0) r.Note("The SysMain service could not be set back.");
         if (mode == "auto") Tool.Run("sc.exe", "start SysMain", 30000, out o);
+    }
+}
+
+class FastStartupSwitch : Switch
+{
+    const string Key = @"SYSTEM\CurrentControlSet\Control\Session Manager\Power";
+
+    public override string Id { get { return "rigging.disable-fast-startup"; } }
+    public override string Name { get { return "Fast Startup"; } }
+    public override string Touches { get { return "Shutting down saves the running Windows session to disk, to start faster next time"; } }
+    public override string Warning { get { return "With it off, every start is a clean cold boot and takes a little longer."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+    public override string[] Details { get { return new[] { @"HKLM\" + Key + ": HiberbootEnabled" }; } }
+
+    public override bool IsOn()
+    {
+        int? v = Dword(Key, "HiberbootEnabled");
+        return v.HasValue && v.Value != 0 && HibernationOn();
+    }
+
+    public override string StateNote()
+    {
+        return HibernationOn() ? null : "Off while hibernation is off.";
+    }
+
+    public override Dictionary<string, string> Snapshot()
+    {
+        return new Dictionary<string, string> { { "HiberbootEnabled", Saved(Dword(Key, "HiberbootEnabled")) } };
+    }
+
+    public override bool Accept(string key, string value) { return key == "HiberbootEnabled" && InRange(value, 0, 1); }
+
+    // Fast Startup is a kind of hibernation; with hibernation off it does nothing.
+    static bool HibernationOn()
+    {
+        int? v = Dword(@"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled");
+        return !v.HasValue || v.Value != 0;
+    }
+
+    protected override void TurnOff(CleanContext ctx, CleanResult r) { SetDword(Key, "HiberbootEnabled", 0); }
+
+    protected override void TurnBackOn(Dictionary<string, string> saved, CleanContext ctx, CleanResult r)
+    {
+        string v;
+        Restore(Key, "HiberbootEnabled", saved.TryGetValue("HiberbootEnabled", out v) ? v : null, 1);
+        if (!HibernationOn()) r.Note("Fast Startup also needs hibernation, which is off.");
     }
 }
 
