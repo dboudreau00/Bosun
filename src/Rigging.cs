@@ -359,6 +359,9 @@ class RiggingPage : DeckPage
     readonly FlatButton delays = new FlatButton();
     Dictionary<string, string> delayText;
     readonly List<GlanceSection> glances = new List<GlanceSection>();
+    readonly Label schedHeading = new Label();
+    readonly FlatButton newSched = new FlatButton();
+    readonly List<ScheduleRow> schedRows = new List<ScheduleRow>();
     readonly List<StartupRow> startRows = new List<StartupRow>();
     string startKeys = "";
     bool busy;
@@ -371,6 +374,19 @@ class RiggingPage : DeckPage
         heading.Text = "Stop recording";
         heading.Font = Theme.SmallSemibold;
         heading.TextAlign = ContentAlignment.BottomLeft;
+        schedHeading.Text = "Schedules";
+        schedHeading.Font = Theme.SmallSemibold;
+        schedHeading.TextAlign = ContentAlignment.BottomLeft;
+        scroll.Controls.Add(schedHeading);
+        newSched.Outline = true;
+        newSched.Text = "New schedule";
+        newSched.Font = Theme.Small;
+        newSched.Height = Theme.S(28);
+        newSched.Width = TextRenderer.MeasureText(newSched.Text, newSched.Font).Width + Theme.S(26);
+        newSched.Click += delegate { EditSchedule(null); };
+        host.Tips.SetToolTip(newSched, "Run steps such as clean, restore point and shut down, once or on a repeat");
+        scroll.Controls.Add(newSched);
+        BuildSchedules();
         scroll.Controls.Add(heading);
         foreach (Switch s in Switches.All)
         {
@@ -421,6 +437,94 @@ class RiggingPage : DeckPage
             scroll.Controls.Add(row);
         }
         LayoutRows();
+    }
+
+    void BuildSchedules()
+    {
+        foreach (ScheduleRow r in schedRows) { scroll.Controls.Remove(r); r.Dispose(); }
+        schedRows.Clear();
+        foreach (Schedule s in Schedules.Load())
+        {
+            var row = new ScheduleRow(s);
+            ScheduleRow r = row;
+            row.Edit.Click += delegate { EditSchedule(r.S); };
+            row.RunNow.Click += delegate { ScheduleOp(r, "run"); };
+            row.Remove.Click += delegate
+            {
+                if (ConfirmDialog.Ask(Host, "Delete " + r.S.Name + "?", new[] { "The schedule and its task in Task Scheduler are removed." }, "Delete")) ScheduleOp(r, "delete");
+            };
+            schedRows.Add(row);
+            scroll.Controls.Add(row);
+        }
+        schedHeading.Text = schedRows.Count == 0 ? "Schedules: none yet" : "Schedules (" + schedRows.Count + ")";
+        LayoutRows();
+    }
+
+    void EditSchedule(Schedule existing)
+    {
+        if (busy) return;
+        Schedule s;
+        using (var ed = new ScheduleEditor(existing))
+        {
+            if (ed.ShowDialog(Host) != DialogResult.OK) return;
+            s = ed.Result;
+        }
+        busy = true;
+        newSched.Enabled = false;
+        newSched.Text = "Saving...";
+        var t = new Thread(() =>
+        {
+            string why = ScheduleTask.Do("save", s);
+            BeginInvoke((Action)(() =>
+            {
+                busy = false;
+                newSched.Enabled = true;
+                newSched.Text = "New schedule";
+                if (why != null) { ConfirmDialog.Ask(Host, "The schedule was not saved", new[] { why }, "OK"); return; }
+                List<Schedule> all = Schedules.Load();
+                all.RemoveAll(x => string.Equals(x.Name, s.Name, StringComparison.OrdinalIgnoreCase));
+                all.Add(s);
+                try { Schedules.Store(all); } catch { }
+                Logbook.Write("rigging.schedule", "saved, " + s.Steps.Count + " steps");
+                BuildSchedules();
+            }));
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+
+    void ScheduleOp(ScheduleRow row, string op)
+    {
+        if (busy) return;
+        busy = true;
+        row.Message = op == "run" ? "Starting..." : "Deleting...";
+        row.MessageBad = false;
+        row.Invalidate();
+        Schedule s = row.S;
+        var t = new Thread(() =>
+        {
+            string why = ScheduleTask.Do(op, s);
+            BeginInvoke((Action)(() =>
+            {
+                busy = false;
+                if (op == "delete" && (why == null || why.Contains("cannot find")))
+                {
+                    List<Schedule> all = Schedules.Load();
+                    all.RemoveAll(x => string.Equals(x.Name, s.Name, StringComparison.OrdinalIgnoreCase));
+                    try { Schedules.Store(all); } catch { }
+                    Logbook.Write("rigging.schedule", "deleted");
+                    BuildSchedules();
+                    return;
+                }
+                row.Message = why ?? (op == "run" ? "Started. It runs in the background; the result shows here." : "Done.");
+                row.MessageBad = why != null;
+                row.Refresh2();
+            }));
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
     }
 
     void AddGlance(GlanceSection g)
@@ -558,6 +662,7 @@ class RiggingPage : DeckPage
     {
         if (busy) return;
         foreach (SwitchRow r in rows) r.Read();
+        foreach (ScheduleRow r in schedRows) r.Refresh2();
         BuildStartup();
     }
 
@@ -567,6 +672,7 @@ class RiggingPage : DeckPage
         scroll.BackColor = Theme.Bg;
         heading.ForeColor = Theme.Muted;
         startHeading.ForeColor = Theme.Muted;
+        schedHeading.ForeColor = Theme.Muted;
         foreach (GlanceSection g in glances) g.Heading.ForeColor = Theme.Muted;
     }
 
@@ -578,6 +684,11 @@ class RiggingPage : DeckPage
     void LayoutRows()
     {
         int y = scroll.AutoScrollPosition.Y + Theme.S(6), w = scroll.ClientSize.Width;
+        schedHeading.SetBounds(Theme.S(16), y, w - Theme.S(48) - newSched.Width, Theme.S(30));
+        newSched.Location = new Point(w - Theme.S(30) - newSched.Width, y + Theme.S(4));
+        y += Theme.S(34);
+        foreach (ScheduleRow r in schedRows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
+        y += Theme.S(8);
         heading.SetBounds(Theme.S(16), y, w - Theme.S(32), Theme.S(30));
         y += Theme.S(34);
         foreach (SwitchRow r in rows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
