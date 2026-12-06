@@ -36,7 +36,7 @@ static class Elevation
 // Something the elevated copy may run, looked up by id. Cleaners are the first kind.
 static class AdminActions
 {
-    public static Cleaner Find(string id) { return (Cleaner)Cleaners.Find(id) ?? Switches.Find(id); }
+    public static Cleaner Find(string id) { return Cleaners.Find(id) ?? Switches.Find(id) ?? Anchors.Find(id); }
 }
 
 static class Helper

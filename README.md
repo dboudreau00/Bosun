@@ -70,6 +70,8 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Program name cache (MUICache) | The list of paths and display names of programs that have run on your account. Windows fills it again as programs run. |
 | Wipe free space | Overwrites the free space of the drives you tick, so files deleted earlier cannot be recovered. It works in a new hidden folder at the root of the drive, keeps 512 MB free throughout, never touches existing files, and removes its own files when it finishes or when you stop it. It is slow (it writes the whole free space once), High risk, off by default, and asks again before it starts. On an SSD, Windows and the drive may keep copies it cannot reach; **Retrim afterwards** (on by default) lets the drive discard the fill. Needs admin. |
 
+Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
+
 **Admin rights.** Bosun itself runs as you. The first time a survey or clean includes a part that needs admin, Windows asks once (UAC), and Bosun starts a second copy of itself with admin rights for the rest of the session. That copy only accepts the names of Bosun's own built-in items over a private channel, never paths or commands, and it closes when Bosun closes. If you say no, the parts that need admin are skipped and the rest still runs.
 
 `Bosun.exe --survey hygiene.temp-files,hygiene.clear-prefetch` prints a survey of the named items without opening the window. It never cleans.
@@ -84,7 +86,13 @@ Rigging holds Windows settings and background parts. **Stop recording** lists th
 | Fast Startup | Sets `HiberbootEnabled` to 0, so shutting down no longer saves the running session to disk and every start is a clean cold boot. It has no effect while hibernation is off. |
 | Hibernation | Runs `powercfg /hibernate off`, which removes `hiberfil.sys` (a copy of memory, often several GB) and also turns off Fast Startup. Turning it back on runs `powercfg /hibernate on`. |
 
-Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
+### Anchors
+
+Anchors makes System Restore points, so a change can be undone from Windows' own **System Restore**. **Make a restore point** creates one (needs admin). Hygiene has a **Make a restore point first** box, ticked by default whenever a Medium or High item is selected.
+
+- Bosun makes restore points and never deletes one.
+- If System Protection is off for the system drive, Bosun says so and does not turn it on.
+- Windows makes at most one restore point a day by default. When it skips one, Bosun says so rather than claiming it worked.
 
 ## Keyboard
 

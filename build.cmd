@@ -10,5 +10,5 @@ if not exist obj mkdir obj
 
 "%CSC%" /nologo /out:obj\MakeIcon.exe /r:System.Drawing.dll src\MakeIcon.cs src\Logo.cs || exit /b 1
 obj\MakeIcon.exe obj\bosun.ico obj\bosun.png || exit /b 1
-"%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /win32icon:obj\bosun.ico /out:Bosun.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll %WINRT% src\Bosun.cs src\Shell.cs src\Display.cs src\Hygiene.cs src\Elevation.cs src\Rigging.cs src\Logo.cs || exit /b 1
+"%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /win32icon:obj\bosun.ico /out:Bosun.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Management.dll %WINRT% src\Bosun.cs src\Shell.cs src\Display.cs src\Hygiene.cs src\Elevation.cs src\Rigging.cs src\Anchors.cs src\Logo.cs || exit /b 1
 echo Built Bosun.exe
