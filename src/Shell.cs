@@ -20,7 +20,7 @@ interface IDeck
 
 static class Decks
 {
-    public static readonly IDeck[] All = { new DisplayDeck(), new HygieneDeck(), new RiggingDeck() };
+    public static readonly IDeck[] All = { new DisplayDeck(), new HygieneDeck(), new RiggingDeck(), new AnchorsDeck() };
 
     public static IDeck Find(string id)
     {

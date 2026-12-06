@@ -1275,6 +1275,45 @@ class CleanRow : Control
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 }
 
+// A checkbox drawn in the palette (the stock one stays light in dark mode).
+class CheckLine : Control
+{
+    bool on;
+    public event EventHandler Changed;
+
+    public CheckLine(string text)
+    {
+        Text = text;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        AccessibleRole = AccessibleRole.CheckButton;
+        AccessibleName = text;
+    }
+
+    public bool Checked { get { return on; } set { if (on != value) { on = value; Invalidate(); } } }
+
+    void Flip() { on = !on; Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(Parent != null ? Parent.BackColor : Theme.Surface);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int box = Theme.S(15);
+        var r = new Rectangle(Theme.S(2), (Height - box) / 2, box, box);
+        CleanRow.DrawCheck(g, r, on);
+        TextRenderer.DrawText(g, Text, Theme.Small, new Rectangle(r.Right + Theme.S(8), 0, Width - r.Right - Theme.S(8), Height), Focused ? Theme.Accent : Theme.Text,
+            TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e) { Focus(); if (e.Button == MouseButtons.Left) Flip(); base.OnMouseClick(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space) { Flip(); e.Handled = true; } base.OnKeyDown(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+}
+
 class HygienePage : DeckPage
 {
     readonly Panel scroll = new Panel();
@@ -1282,12 +1321,15 @@ class HygienePage : DeckPage
     readonly Label summary = new Label();
     readonly FlatButton survey = new FlatButton();
     readonly FlatButton clean = new FlatButton();
+    readonly CheckLine anchor = new CheckLine("Make a restore point first");
+    bool anchorSetByUser;
     readonly List<CleanRow> rows = new List<CleanRow>();
     readonly List<Label> headings = new List<Label>();
     string surveyedFor;              // selection + options the last survey covered
     Thread worker;
     CleanContext running;
     bool lastWasClean;
+    string anchorLine;
 
     public HygienePage(MainForm host) : base(host)
     {
@@ -1313,7 +1355,7 @@ class HygienePage : DeckPage
         }
 
         footer.Dock = DockStyle.Bottom;
-        footer.Height = Theme.S(76);
+        footer.Height = Theme.S(92);
         footer.Paint += (s, e) => { using (var p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, 0, 0, footer.Width, 0); };
         footer.Resize += delegate { LayoutFooter(); };
         summary.AutoSize = false;
@@ -1330,6 +1372,9 @@ class HygienePage : DeckPage
         clean.Width = Theme.S(110);
         clean.Click += delegate { if (worker != null) Stop(); else Start(false); };
         host.Tips.SetToolTip(survey, "Count what would be cleaned. Nothing is changed.");
+        anchor.Changed += delegate { anchorSetByUser = true; };
+        host.Tips.SetToolTip(anchor, "A System Restore point before cleaning (needs admin). On by default when a Medium or High item is ticked.");
+        footer.Controls.Add(anchor);
         footer.Controls.Add(summary);
         footer.Controls.Add(survey);
         footer.Controls.Add(clean);
@@ -1348,6 +1393,7 @@ class HygienePage : DeckPage
         scroll.BackColor = Theme.Bg;
         footer.BackColor = Theme.Surface;
         summary.ForeColor = Theme.Muted;
+        anchor.Invalidate();
         foreach (Label h in headings) h.ForeColor = Theme.Muted;
     }
 
@@ -1380,7 +1426,8 @@ class HygienePage : DeckPage
     {
         clean.Location = new Point(footer.Width - Theme.S(20) - clean.Width, (footer.Height - clean.Height) / 2);
         survey.Location = new Point(clean.Left - Theme.S(10) - survey.Width, clean.Top);
-        summary.SetBounds(Theme.S(20), 0, Math.Max(10, survey.Left - Theme.S(40)), footer.Height);
+        anchor.SetBounds(Theme.S(18), Theme.S(12), Math.Max(10, survey.Left - Theme.S(40)), Theme.S(24));
+        summary.SetBounds(Theme.S(20), anchor.Bottom + Theme.S(2), Math.Max(10, survey.Left - Theme.S(40)), footer.Height - anchor.Bottom - Theme.S(14));
     }
 
     string Selection()
@@ -1405,14 +1452,16 @@ class HygienePage : DeckPage
         clean.Text = "Clean";
         clean.Enabled = any && sel == surveyedFor;
 
-        int n = 0, admin = 0; long bytes = 0; bool have = true;
+        int n = 0, admin = 0; long bytes = 0; bool have = true, risky = false;
         foreach (CleanRow r in rows)
         {
             if (!r.Checked) continue;
             n++;
+            if (r.C.Risk != Risk.Low) risky = true;
             if (r.C.Admin != AdminNeed.None) admin++;
             if (r.Result != null && !r.ResultIsClean) bytes += r.Result.Bytes; else have = false;
         }
+        if (!anchorSetByUser) anchor.Checked = risky;
         if (!any) summary.Text = "Nothing selected.";
         else if (sel != surveyedFor) summary.Text = "Selected: " + Format.Count(n, "item", "items") + ". Survey first to see what would go.";
         else summary.Text = "Selected: " + Format.Count(n, "item", "items") + (have ? ", " + Format.Bytes(bytes) : "") + "." +
@@ -1448,10 +1497,17 @@ class HygienePage : DeckPage
         clean.Enabled = true;
         summary.Text = surveyOnly ? "Surveying..." : "Cleaning...";
 
+        bool anchorFirst = !surveyOnly && anchor.Checked;
         worker = new Thread(() =>
         {
             var results = new Dictionary<string, CleanResult>();
             bool cancelled = false;
+            if (anchorFirst)
+            {
+                bool made;
+                string line = Anchors.Drop(true, out made);
+                BeginInvoke((Action)(() => { anchorLine = line; summary.Text = line; }));
+            }
             foreach (CleanRow r in chosen)
             {
                 var res = new CleanResult { Id = r.C.Id };
@@ -1525,6 +1581,8 @@ class HygienePage : DeckPage
         if (skipped > 0) text += " " + skipped.ToString("N0") + " in use, left in place.";
         if (admin > 0) text += Helper.Declined ? " Admin was declined, so parts that need it were skipped." : " Parts that need admin were skipped.";
         if (failed > 0) text += " " + failed + " failed.";
+        if (!surveyOnly && anchorLine != null) text = anchorLine + " " + text;
+        anchorLine = null;
         summary.Text = text;
         clean.Text = "Clean";
         survey.Enabled = true;
