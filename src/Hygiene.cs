@@ -106,6 +106,7 @@ static class Cleaners
         new AppCacheCleaner(),
         new DeliveryOptimizationCleaner(),
         new UpdateCacheCleaner(),
+        new ComponentStoreCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1388,6 +1389,47 @@ class UpdateCacheCleaner : Cleaner
             Tool.Run("net.exe", "start bits", 120000, out o);
             Tool.Run("net.exe", "start wuauserv", 120000, out o);
         }
+    }
+}
+
+class ComponentStoreCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.component-store"; } }
+    public override string Name { get { return "Old Windows components"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Superseded versions of Windows components kept after updates"; } }
+    public override string Warning { get { return "Slow: it can take many minutes. Installed updates can no longer be uninstalled afterwards."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+    public override string[] Details
+    {
+        get { return new[] { "Survey: DISM /Online /Cleanup-Image /AnalyzeComponentStore", "Clean: DISM /Online /Cleanup-Image /StartComponentCleanup" }; }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        string o;
+        if (ctx.Survey)
+        {
+            ctx.Report("Old Windows components: asking DISM");
+            if (Tool.Run("Dism.exe", "/Online /Cleanup-Image /AnalyzeComponentStore /English", 1800000, out o) != 0) { r.Note("DISM could not analyse the component store."); return; }
+            foreach (string line in o.Split('\n'))
+            {
+                string l = line.Trim();
+                if (l.StartsWith("Number of Reclaimable Packages", StringComparison.OrdinalIgnoreCase))
+                {
+                    long n;
+                    if (long.TryParse(l.Substring(l.LastIndexOf(':') + 1).Trim(), out n)) r.Items = n;
+                }
+                if (l.StartsWith("Component Store Cleanup Recommended", StringComparison.OrdinalIgnoreCase))
+                    r.Note("DISM: cleanup recommended: " + l.Substring(l.LastIndexOf(':') + 1).Trim() + ".");
+            }
+            return;
+        }
+        ctx.Report("Old Windows components: DISM is cleaning (this can take a while)");
+        if (Tool.Run("Dism.exe", "/Online /Cleanup-Image /StartComponentCleanup", 7200000, out o) == 0) r.Items = Math.Max(1, r.Items);
+        else r.Error = "DISM did not finish the cleanup.";
     }
 }
 
