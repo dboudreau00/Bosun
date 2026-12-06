@@ -72,6 +72,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Recycle Bin | Empties the Recycle Bin on every drive, through Windows. What was in it cannot be restored afterwards, so it is Medium and off by default. |
 | Thumbnail and icon cache | The `thumbcache_*.db` and `iconcache_*.db` files Explorer keeps for picture previews and icons. Explorer holds most of them open, so those are left and counted; they go after you sign out and run it again. |
 | Crash dumps | Memory dumps saved when a program crashed (`%LOCALAPPDATA%\CrashDumps`) or Windows did (`%WINDIR%\Minidump` and `MEMORY.DMP`, which need admin). They can hold whatever was in memory at the time. |
+| Error reports | Windows Error Reporting files in `ReportArchive` and `ReportQueue`, for your account and (with admin) for the PC. |
 
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 
