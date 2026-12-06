@@ -67,6 +67,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Folder history (ShellBags) | The `Bags` and `BagMRU` keys under `HKCU` where Explorer remembers every folder you opened, including on USB and network drives that are long gone. Explorer also forgets each folder's view settings, so it is Medium and off by default. It fully takes effect after you sign out. |
 | Run box history | The commands typed into Win+R (`RunMRU`). |
 | Explorer search and address history | Searches typed into File Explorer (`WordWheelQuery`) and paths typed into its address bar (`TypedPaths`). |
+| Program name cache (MUICache) | The list of paths and display names of programs that have run on your account. Windows fills it again as programs run. |
 
 **Admin rights.** Bosun itself runs as you. The first time a survey or clean includes a part that needs admin, Windows asks once (UAC), and Bosun starts a second copy of itself with admin rights for the rest of the session. That copy only accepts the names of Bosun's own built-in items over a private channel, never paths or commands, and it closes when Bosun closes. If you say no, the parts that need admin are skipped and the rest still runs.
 
