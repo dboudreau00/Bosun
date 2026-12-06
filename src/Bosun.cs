@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Bosun")]
 [assembly: AssemblyProduct("Bosun")]
-[assembly: AssemblyVersion("0.0.7.0")]
-[assembly: AssemblyFileVersion("0.0.7.0")]
+[assembly: AssemblyVersion("0.0.8.0")]
+[assembly: AssemblyFileVersion("0.0.8.0")]
 
 static class Native
 {
@@ -227,6 +227,7 @@ static class Theme
     public static readonly Font Wordmark = new Font("Segoe UI Semibold", 15f);
     public static readonly Font Icons = IconFont(11f);
     public static readonly Font TileIcons = IconFont(15f);
+    public static readonly Font IconsSmall = IconFont(8f);
     public static readonly Font Huge = new Font("Segoe UI Semibold", 54f);
     public static readonly Font TileTitle = new Font("Segoe UI Semibold", 12.5f);
 
@@ -237,6 +238,11 @@ static class Theme
     public const string GlyphSystem = "\uE770";
     public const string GlyphBack = "\uE72B";
     public const string GlyphDisplay = "\uE7F4";
+    public const string GlyphHygiene = "\uEA99";
+    public const string GlyphShield = "\uEA18";
+    public const string GlyphCheck = "\uE73E";
+    public const string GlyphUp = "\uE70E";
+    public const string GlyphDown = "\uE70D";
 
     static Color Hex(int rgb) { return Color.FromArgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 

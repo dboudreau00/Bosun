@@ -1,0 +1,831 @@
+// Hygiene deck: survey, then clean, the temporary files and usage traces Windows piles up.
+// Nothing is changed until a survey of the same selection has shown what would go.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+enum Risk { Low, Medium, High }
+
+// Which parts of a cleaner need administrator rights.
+enum AdminNeed { None, Part, All }
+
+class CleanOption
+{
+    public string Key, Label;
+    public bool Default;
+    public CleanOption(string key, string label, bool def) { Key = key; Label = label; Default = def; }
+    public bool Value { get { return Settings.Get("Opt." + Key, Default ? "1" : "0") == "1"; } }
+}
+
+class CleanContext
+{
+    public bool Survey;              // count only, change nothing
+    public bool User = true;         // run the parts that need no admin (and everything under HKCU)
+    public bool Admin;               // run the parts that need admin (only in an elevated process)
+    public Dictionary<string, bool> Options = new Dictionary<string, bool>();
+    public volatile bool Cancel;
+    public Action<string> Progress;
+
+    public bool Option(string key, bool fallback)
+    {
+        bool v;
+        return Options.TryGetValue(key, out v) ? v : fallback;
+    }
+
+    public void Report(string text) { if (Progress != null) Progress(text); }
+    public void Check() { if (Cancel) throw new OperationCanceledException(); }
+}
+
+class CleanResult
+{
+    public string Id;
+    public long Items, Bytes, Skipped;
+    public bool NeedsAdmin;          // a part that needs admin was not run
+    public string Error;
+    public readonly List<string> Notes = new List<string>();
+
+    public void Note(string text) { if (!Notes.Contains(text)) Notes.Add(text); }
+
+    public void Add(CleanResult o)
+    {
+        Items += o.Items; Bytes += o.Bytes; Skipped += o.Skipped;
+        NeedsAdmin = NeedsAdmin && o.NeedsAdmin;
+        if (o.Error != null) Error = o.Error;
+        foreach (string n in o.Notes) Note(n);
+    }
+}
+
+abstract class Cleaner
+{
+    public abstract string Id { get; }
+    public abstract string Name { get; }
+    public abstract string Group { get; }
+    public abstract string Touches { get; }        // one plain line: what it deletes or changes
+    public virtual string[] Details { get { return new string[0]; } }   // exact paths and keys
+    public abstract Risk Risk { get; }
+    public virtual AdminNeed Admin { get { return AdminNeed.None; } }
+    public virtual string Warning { get { return null; } }      // shown under the row, e.g. what is lost
+    public virtual CleanOption[] Options { get { return new CleanOption[0]; } }
+    public virtual bool DefaultOn { get { return Risk == Risk.Low; } }
+    // Counts (ctx.Survey) or removes. Must honour ctx.User / ctx.Admin and never throw for one bad file.
+    public abstract void Run(CleanContext ctx, CleanResult r);
+}
+
+static class Cleaners
+{
+    public static readonly Cleaner[] All =
+    {
+        new TempFilesCleaner(),
+    };
+
+    public static Cleaner Find(string id)
+    {
+        foreach (Cleaner c in All) if (c.Id == id) return c;
+        return null;
+    }
+}
+
+// File deletion that cannot be steered outside the folder being cleaned:
+//  - roots that would be disastrous if an environment variable were wrong are refused;
+//  - links (junctions, symlinks) are removed as links and never followed;
+//  - each file is opened without following links, its real path is checked against the root's real
+//    path, and it is deleted through that same handle, so a folder swapped for a link mid-run
+//    cannot redirect the delete.
+static class FileClean
+{
+    const uint DELETE = 0x00010000, FILE_READ_ATTRIBUTES = 0x80;
+    const uint SHARE_ALL = 7, OPEN_EXISTING = 3;
+    const uint FLAG_OPEN_REPARSE_POINT = 0x00200000, FLAG_BACKUP_SEMANTICS = 0x02000000;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFile(string path, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandle(IntPtr h, StringBuilder sb, uint size, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(IntPtr h, int infoClass, ref uint info, uint size);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr h);
+
+    static readonly IntPtr Invalid = new IntPtr(-1);
+
+    public static string RealPath(string path, bool followLinks)
+    {
+        IntPtr h = CreateFile(@"\\?\" + path, FILE_READ_ATTRIBUTES, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+            FLAG_BACKUP_SEMANTICS | (followLinks ? 0 : FLAG_OPEN_REPARSE_POINT), IntPtr.Zero);
+        if (h == Invalid) return null;
+        try { return Final(h); }
+        finally { CloseHandle(h); }
+    }
+
+    static string Final(IntPtr h)
+    {
+        var sb = new StringBuilder(1024);
+        uint n = GetFinalPathNameByHandle(h, sb, (uint)sb.Capacity, 0);
+        if (n == 0 || n >= sb.Capacity) return null;
+        string p = sb.ToString();
+        if (p.StartsWith(@"\\?\UNC\")) return @"\\" + p.Substring(8);
+        if (p.StartsWith(@"\\?\")) return p.Substring(4);
+        return p;
+    }
+
+    static readonly string[] Forbidden =
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+        Environment.SystemDirectory,
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+    };
+
+    // The real path of a folder that is safe to empty, or null with the reason.
+    public static string SafeRoot(string path, out string why)
+    {
+        why = null;
+        if (string.IsNullOrEmpty(path)) { why = "no folder given"; return null; }
+        string full;
+        try { full = Path.GetFullPath(path).TrimEnd('\\'); }
+        catch { why = path + " is not a valid path"; return null; }
+        if (!Directory.Exists(full)) { why = full + " does not exist"; return null; }
+        try
+        {
+            if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) { why = full + " is a link, left alone"; return null; }
+        }
+        catch { why = full + " could not be read"; return null; }
+        string real = RealPath(full, true);
+        if (real == null) { why = full + " could not be opened"; return null; }
+        real = real.TrimEnd('\\');
+        if (real.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries).Length < 3) { why = real + " is too close to the drive root"; return null; }
+        foreach (string f in Forbidden)
+        {
+            if (string.IsNullOrEmpty(f)) continue;
+            string ff = f.TrimEnd('\\');
+            string fr = RealPath(ff, true);
+            if (string.Equals(real, ff, StringComparison.OrdinalIgnoreCase) || (fr != null && string.Equals(real, fr.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
+            { why = real + " is a system folder, left alone"; return null; }
+        }
+        return real;
+    }
+
+    // Deletes one file, link or empty folder by handle, only if it really lies inside root.
+    // Returns 1 deleted, 0 failed (locked or denied), -1 refused (outside root).
+    public static int Delete(string path, string root)
+    {
+        IntPtr h = CreateFile(@"\\?\" + path, DELETE | FILE_READ_ATTRIBUTES, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+            FLAG_OPEN_REPARSE_POINT | FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        if (h == Invalid) return 0;
+        try
+        {
+            string real = Final(h);
+            if (real == null || !real.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) return -1;
+            uint ex = 0x1 | 0x2 | 0x10;   // DELETE | POSIX_SEMANTICS | IGNORE_READONLY_ATTRIBUTE (Windows 10 1809+)
+            if (SetFileInformationByHandle(h, 21, ref ex, 4)) return 1;
+            uint del = 1;                 // FileDispositionInfo, older Windows
+            return SetFileInformationByHandle(h, 4, ref del, 1) ? 1 : 0;
+        }
+        finally { CloseHandle(h); }
+    }
+
+    // Empties root (files and sub-folders) and keeps root itself. cutoffUtc: keep anything created or
+    // changed after it. In a survey, only counts.
+    public static void ClearContents(string path, CleanContext ctx, CleanResult r, DateTime? cutoffUtc)
+    {
+        string why;
+        string root = SafeRoot(path, out why);
+        if (root == null) { if (why != null && Directory.Exists(path)) r.Note("Skipped: " + why + "."); return; }
+
+        var dirs = new List<string>();
+        var stack = new Stack<string>();
+        stack.Push(root);
+        bool deniedNoted = false;
+        while (stack.Count > 0)
+        {
+            ctx.Check();
+            string dir = stack.Pop();
+            FileSystemInfo[] entries;
+            try { entries = new DirectoryInfo(dir).GetFileSystemInfos(); }
+            catch
+            {
+                if (!deniedNoted) { r.Note("Some folders could not be read and were left alone."); deniedNoted = true; }
+                continue;
+            }
+            foreach (FileSystemInfo e in entries)
+            {
+                FileAttributes a;
+                try { a = e.Attributes; } catch { continue; }
+                bool isLink = (a & FileAttributes.ReparsePoint) != 0;
+                bool isDir = (a & FileAttributes.Directory) != 0;
+                if (isDir && !isLink) { stack.Push(e.FullName); dirs.Add(e.FullName); continue; }
+
+                if (cutoffUtc.HasValue && Newer(e, cutoffUtc.Value)) continue;
+                long size = 0;
+                if (!isDir && !isLink) { try { size = ((FileInfo)e).Length; } catch { } }
+                if (ctx.Survey) { r.Items++; r.Bytes += size; continue; }
+                int done = Delete(e.FullName, root);
+                if (done == 1) { r.Items++; r.Bytes += size; }
+                else if (done == 0) r.Skipped++;
+                else r.Note("A file that led outside the folder was left alone.");
+            }
+        }
+
+        if (ctx.Survey) return;
+        // Deepest folders first; a folder that still holds kept or locked files simply stays.
+        for (int i = dirs.Count - 1; i >= 0; i--)
+        {
+            if (cutoffUtc.HasValue)
+            {
+                try { if (Directory.GetCreationTimeUtc(dirs[i]) > cutoffUtc.Value) continue; } catch { continue; }
+            }
+            try { if (Directory.EnumerateFileSystemEntries(dirs[i]).GetEnumerator().MoveNext()) continue; } catch { continue; }
+            Delete(dirs[i], root);
+        }
+    }
+
+    static bool Newer(FileSystemInfo e, DateTime cutoff)
+    {
+        try { return e.LastWriteTimeUtc > cutoff || e.CreationTimeUtc > cutoff; }
+        catch { return true; }
+    }
+}
+
+static class Format
+{
+    public static string Bytes(long b)
+    {
+        if (b < 1024) return b + " B";
+        string[] u = { "KB", "MB", "GB", "TB" };
+        double v = b; int i = -1;
+        do { v /= 1024; i++; } while (v >= 1024 && i < u.Length - 1);
+        return (v >= 100 ? v.ToString("0") : v.ToString("0.0")) + " " + u[i];
+    }
+
+    public static string Count(long n, string one, string many) { return n.ToString("N0") + " " + (n == 1 ? one : many); }
+
+    public static string Ago(DateTime utc)
+    {
+        TimeSpan t = DateTime.UtcNow - utc;
+        if (t.TotalMinutes < 2) return "just now";
+        if (t.TotalHours < 1) return (int)t.TotalMinutes + " minutes ago";
+        if (t.TotalDays < 1) return (int)t.TotalHours == 1 ? "1 hour ago" : (int)t.TotalHours + " hours ago";
+        if (t.TotalDays < 2) return "yesterday";
+        return (int)t.TotalDays + " days ago";
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cleaners
+// ---------------------------------------------------------------------------------------------
+
+class TempFilesCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.temp-files"; } }
+    public override string Name { get { return "Temporary files"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Temp folders for your account and for Windows"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override AdminNeed Admin { get { return AdminNeed.Part; } }
+
+    static readonly CleanOption Keep = new CleanOption("TempKeep24h", "Keep files from the last 24 hours", true);
+    public override CleanOption[] Options { get { return new[] { Keep }; } }
+
+    public override string[] Details
+    {
+        get { return new[] { "%TEMP%, your account's temp folder", "%WINDIR%\\Temp, the Windows temp folder (needs admin)" }; }
+    }
+
+    static string WinTemp { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"); } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        DateTime? cutoff = null;
+        if (ctx.Option(Keep.Key, Keep.Default)) cutoff = DateTime.UtcNow.AddHours(-24);
+
+        if (ctx.User)
+        {
+            // %TEMP% and %LOCALAPPDATA%\Temp are usually the same folder; clean it once.
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string p in new[] { Path.GetTempPath(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp") })
+            {
+                string real = Directory.Exists(p) ? FileClean.RealPath(p.TrimEnd('\\'), true) : null;
+                if (real == null || !seen.Add(real.TrimEnd('\\'))) continue;
+                ctx.Report("Temporary files: " + real);
+                FileClean.ClearContents(p, ctx, r, cutoff);
+            }
+        }
+        if (ctx.Admin)
+        {
+            ctx.Report("Temporary files: " + WinTemp);
+            FileClean.ClearContents(WinTemp, ctx, r, cutoff);
+        }
+        else r.NeedsAdmin = true;
+        if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " in use and will be left.");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Page
+// ---------------------------------------------------------------------------------------------
+
+class HygieneDeck : IDeck
+{
+    public string Id { get { return "hygiene"; } }
+    public string Title { get { return "Hygiene"; } }
+    public string Glyph { get { return Theme.GlyphHygiene; } }
+    public DeckPage CreatePage(MainForm host) { return new HygienePage(host); }
+
+    public string Status(out bool warm)
+    {
+        warm = false;
+        string last = Settings.Get("HygieneLastClean", null);
+        DateTime t;
+        if (last != null && DateTime.TryParse(last, null, System.Globalization.DateTimeStyles.RoundtripKind, out t))
+            return "Last cleaned " + Format.Ago(t.ToUniversalTime());
+        return "Not cleaned yet";
+    }
+}
+
+// One cleaner: checkbox, name, risk, what it touches, options, and the survey or clean result.
+class CleanRow : Control
+{
+    public readonly Cleaner C;
+    public bool Checked;
+    public bool Expanded;
+    public CleanResult Result;
+    public bool ResultIsClean;
+    public string Busy;
+    public event EventHandler Changed;
+    public event EventHandler Resized;
+    readonly List<Rectangle> optionRects = new List<Rectangle>();
+    Rectangle checkRect, chevronRect;
+    bool hover;
+
+    public CleanRow(Cleaner c)
+    {
+        C = c;
+        Checked = Settings.Get("Sel." + c.Id, c.DefaultOn ? "1" : "0") == "1";
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        TabStop = true;
+        AccessibleRole = AccessibleRole.CheckButton;
+        AccessibleName = c.Name;
+        Height = WantedHeight();
+    }
+
+    public int WantedHeight()
+    {
+        int h = Theme.S(66) + C.Options.Length * Theme.S(26);
+        if (C.Warning != null) h += Theme.S(20);
+        if (Expanded) h += Theme.S(10) + DetailLines().Count * Theme.S(19);
+        return h;
+    }
+
+    List<string> DetailLines()
+    {
+        var lines = new List<string>(C.Details);
+        if (Result != null) foreach (string n in Result.Notes) lines.Add(n);
+        if (Result != null && Result.NeedsAdmin) lines.Add("Parts that need admin were not " + (ResultIsClean ? "cleaned" : "counted") + ".");
+        return lines;
+    }
+
+    public void SetResult(CleanResult r, bool clean)
+    {
+        Result = r; ResultIsClean = clean; Busy = null;
+        Height = WantedHeight();
+        Invalidate();
+        if (Resized != null) Resized(this, EventArgs.Empty);
+    }
+
+    void Toggle()
+    {
+        Checked = !Checked;
+        Settings.Set("Sel." + C.Id, Checked ? "1" : "0");
+        AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+        Invalidate();
+        if (Changed != null) Changed(this, EventArgs.Empty);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var card = new RectangleF(Theme.S(14) + 0.5f, Theme.S(3) + 0.5f, Width - Theme.S(28) - 1, Height - Theme.S(6) - 1);
+        float radius = Theme.S(8);
+        Theme.FillRound(g, Theme.Surface, card, radius);
+        Theme.DrawRound(g, Focused ? Theme.Accent : hover ? Theme.BorderStrong : Theme.Border, card, radius, Focused ? 1.5f : 1f);
+        var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+
+        // Checkbox
+        int cb = Theme.S(18);
+        checkRect = new Rectangle((int)card.X + Theme.S(14), (int)card.Y + Theme.S(14), cb, cb);
+        DrawCheck(g, checkRect, Checked);
+
+        // Result on the right.
+        int rx = (int)card.Right - Theme.S(16);
+        int resultW = Theme.S(150);
+        string big = null, small = null;
+        Color bigColor = Theme.Text;
+        if (Busy != null) { big = Busy; bigColor = Theme.Muted; }
+        else if (Result != null)
+        {
+            if (Result.Error != null) { big = "Failed"; small = Result.Error; bigColor = Theme.Error; }
+            else
+            {
+                bool counts = Result.Bytes > 0 || C.Admin != AdminNeed.None || Result.Items > 0;
+                big = Result.Bytes > 0 ? Format.Bytes(Result.Bytes) : Format.Count(Result.Items, "item", "items");
+                if (ResultIsClean) { big = (Result.Bytes > 0 ? "Freed " : "Cleared ") + big; bigColor = Theme.OkText; }
+                small = Result.Bytes > 0 ? Format.Count(Result.Items, "item", "items") : null;
+                if (Result.Skipped > 0) small = (small != null ? small + ", " : "") + Result.Skipped.ToString("N0") + " in use";
+                if (!counts) big = "Nothing to clean";
+            }
+        }
+        if (big != null)
+            TextRenderer.DrawText(g, big, Theme.UiSemibold, new Rectangle(rx - resultW, (int)card.Y + Theme.S(11), resultW, Theme.S(22)), bigColor, flags | TextFormatFlags.Right);
+        if (small != null)
+            TextRenderer.DrawText(g, small, Theme.Small, new Rectangle(rx - resultW, (int)card.Y + Theme.S(33), resultW, Theme.S(18)), Theme.Muted, flags | TextFormatFlags.Right);
+
+        // Name, risk chip, admin shield.
+        int tx = checkRect.Right + Theme.S(14);
+        int textRight = rx - resultW - Theme.S(10);
+        var measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+        Size ns = TextRenderer.MeasureText(g, C.Name, Theme.UiSemibold, Size.Empty, measure);
+        int nameW = Math.Min(ns.Width, Math.Max(10, textRight - tx - Theme.S(120)));
+        TextRenderer.DrawText(g, C.Name, Theme.UiSemibold, new Rectangle(tx, (int)card.Y + Theme.S(10), nameW + Theme.S(2), Theme.S(22)), Theme.Text, flags | TextFormatFlags.VerticalCenter);
+        int cx = tx + nameW + Theme.S(10);
+        string risk = C.Risk == Risk.Low ? "Low" : C.Risk == Risk.Medium ? "Medium" : "High";
+        Color rb = C.Risk == Risk.Low ? Theme.OkSoft : C.Risk == Risk.Medium ? Theme.WarmSoft : Theme.BadSoft;
+        Color rt = C.Risk == Risk.Low ? Theme.OkText : C.Risk == Risk.Medium ? Theme.WarmText : Theme.BadText;
+        Size rs = TextRenderer.MeasureText(g, risk, Theme.SmallSemibold, Size.Empty, measure);
+        var chip = new Rectangle(cx, (int)card.Y + Theme.S(11), rs.Width + Theme.S(16), Theme.S(20));
+        Theme.FillRound(g, rb, chip, chip.Height / 2f);
+        TextRenderer.DrawText(g, risk, Theme.SmallSemibold, chip, rt, flags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        if (C.Admin != AdminNeed.None)
+            TextRenderer.DrawText(g, Theme.GlyphShield, Theme.Icons, new Rectangle(chip.Right + Theme.S(6), chip.Top, Theme.S(20), chip.Height), Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+
+        int y = (int)card.Y + Theme.S(34);
+        TextRenderer.DrawText(g, C.Touches, Theme.Small, new Rectangle(tx, y, textRight - tx, Theme.S(18)), Theme.Muted, flags);
+        y += Theme.S(22);
+
+        if (C.Warning != null)
+        {
+            TextRenderer.DrawText(g, C.Warning, Theme.Small, new Rectangle(tx, y, (int)card.Right - tx - Theme.S(16), Theme.S(18)), Theme.WarmText, flags);
+            y += Theme.S(20);
+        }
+
+        optionRects.Clear();
+        foreach (CleanOption o in C.Options)
+        {
+            int ob = Theme.S(15);
+            var box = new Rectangle(tx, y + Theme.S(3), ob, ob);
+            DrawCheck(g, box, o.Value);
+            Size os = TextRenderer.MeasureText(g, o.Label, Theme.Small, Size.Empty, measure);
+            TextRenderer.DrawText(g, o.Label, Theme.Small, new Rectangle(box.Right + Theme.S(8), y, os.Width + Theme.S(4), Theme.S(21)), Theme.Text, flags | TextFormatFlags.VerticalCenter);
+            optionRects.Add(new Rectangle(box.X - Theme.S(2), y, box.Width + Theme.S(12) + os.Width, Theme.S(21)));
+            y += Theme.S(26);
+        }
+
+        // Chevron: show the exact paths and any notes.
+        chevronRect = new Rectangle((int)card.Right - Theme.S(34), (int)card.Bottom - Theme.S(26), Theme.S(22), Theme.S(20));
+        TextRenderer.DrawText(g, Expanded ? Theme.GlyphUp : Theme.GlyphDown, Theme.IconsSmall, chevronRect, Theme.Muted,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        if (Expanded)
+        {
+            y += Theme.S(4);
+            foreach (string line in DetailLines())
+            {
+                TextRenderer.DrawText(g, line, Theme.Small, new Rectangle(tx, y, (int)card.Right - tx - Theme.S(44), Theme.S(18)), Theme.Muted, flags | TextFormatFlags.PathEllipsis);
+                y += Theme.S(19);
+            }
+        }
+    }
+
+    public static void DrawCheck(Graphics g, Rectangle r, bool on)
+    {
+        if (on)
+        {
+            Theme.FillRound(g, Theme.Accent, r, Theme.S(4));
+            TextRenderer.DrawText(g, Theme.GlyphCheck, Theme.IconsSmall, r, Theme.OnAccent,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
+        else
+        {
+            Theme.FillRound(g, Theme.Field, r, Theme.S(4));
+            Theme.DrawRound(g, Theme.BorderStrong, new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), Theme.S(4), 1f);
+        }
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        Focus();
+        if (e.Button != MouseButtons.Left) return;
+        for (int i = 0; i < optionRects.Count; i++)
+            if (optionRects[i].Contains(e.Location))
+            {
+                CleanOption o = C.Options[i];
+                Settings.Set("Opt." + o.Key, o.Value ? "0" : "1");
+                Invalidate();
+                if (Changed != null) Changed(this, EventArgs.Empty);
+                return;
+            }
+        if (chevronRect.Contains(e.Location)) { SetExpanded(!Expanded); return; }
+        Toggle();
+    }
+
+    public void SetExpanded(bool on)
+    {
+        Expanded = on;
+        Height = WantedHeight();
+        Invalidate();
+        if (Resized != null) Resized(this, EventArgs.Empty);
+    }
+
+    protected override bool IsInputKey(Keys k) { return k == Keys.Space || k == Keys.Up || k == Keys.Down || k == Keys.Left || k == Keys.Right || base.IsInputKey(k); }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Space) { Toggle(); e.Handled = true; e.SuppressKeyPress = true; }
+        if (e.KeyCode == Keys.Right && !Expanded) { SetExpanded(true); e.Handled = true; }
+        if (e.KeyCode == Keys.Left && Expanded) { SetExpanded(false); e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+}
+
+class HygienePage : DeckPage
+{
+    readonly Panel scroll = new Panel();
+    readonly Panel footer = new Panel();
+    readonly Label summary = new Label();
+    readonly FlatButton survey = new FlatButton();
+    readonly FlatButton clean = new FlatButton();
+    readonly List<CleanRow> rows = new List<CleanRow>();
+    readonly List<Label> headings = new List<Label>();
+    string surveyedFor;              // selection + options the last survey covered
+    Thread worker;
+    CleanContext running;
+    bool lastWasClean;
+
+    public HygienePage(MainForm host) : base(host)
+    {
+        scroll.Dock = DockStyle.Fill;
+        scroll.AutoScroll = true;
+        scroll.Resize += delegate { LayoutRows(); };
+        string group = null;
+        foreach (Cleaner c in Cleaners.All)
+        {
+            if (c.Group != group)
+            {
+                group = c.Group;
+                var h = new Label { Text = group, Font = Theme.SmallSemibold, AutoSize = false, Height = Theme.S(30), TextAlign = ContentAlignment.BottomLeft };
+                headings.Add(h);
+                scroll.Controls.Add(h);
+            }
+            var row = new CleanRow(c);
+            row.Changed += delegate { LayoutRows(); UpdateButtons(); };
+            row.Resized += delegate { LayoutRows(); };
+            row.KeyDown += RowKeys;
+            rows.Add(row);
+            scroll.Controls.Add(row);
+        }
+
+        footer.Dock = DockStyle.Bottom;
+        footer.Height = Theme.S(76);
+        footer.Paint += (s, e) => { using (var p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, 0, 0, footer.Width, 0); };
+        footer.Resize += delegate { LayoutFooter(); };
+        summary.AutoSize = false;
+        summary.AutoEllipsis = true;
+        summary.TextAlign = ContentAlignment.MiddleLeft;
+        survey.Outline = true;
+        survey.Text = "Survey";
+        survey.Height = Theme.S(40);
+        survey.Width = Theme.S(110);
+        survey.Click += delegate { Start(true); };
+        clean.Primary = true;
+        clean.Text = "Clean";
+        clean.Height = Theme.S(40);
+        clean.Width = Theme.S(110);
+        clean.Click += delegate { if (worker != null) Stop(); else Start(false); };
+        host.Tips.SetToolTip(survey, "Count what would be cleaned. Nothing is changed.");
+        footer.Controls.Add(summary);
+        footer.Controls.Add(survey);
+        footer.Controls.Add(clean);
+
+        Controls.Add(scroll);
+        Controls.Add(footer);
+        UpdateButtons();
+    }
+
+    public override IButtonControl Accept { get { return null; } }
+    public override void FocusFirst() { if (rows.Count > 0) rows[0].Focus(); }
+
+    public override void ApplyTheme()
+    {
+        base.ApplyTheme();
+        scroll.BackColor = Theme.Bg;
+        footer.BackColor = Theme.Surface;
+        summary.ForeColor = Theme.Muted;
+        foreach (Label h in headings) h.ForeColor = Theme.Muted;
+    }
+
+    public override void ApplyChrome()
+    {
+        if (scroll.IsHandleCreated) Native.SetWindowTheme(scroll.Handle, Theme.Dark ? "DarkMode_Explorer" : "Explorer", null);
+    }
+
+    void LayoutRows()
+    {
+        int y = scroll.AutoScrollPosition.Y + Theme.S(6);
+        int w = scroll.ClientSize.Width;
+        int hi = 0;
+        string group = null;
+        foreach (CleanRow r in rows)
+        {
+            if (r.C.Group != group)
+            {
+                group = r.C.Group;
+                Label h = headings[hi++];
+                h.SetBounds(Theme.S(16), y, w - Theme.S(32), Theme.S(30));
+                y += Theme.S(34);
+            }
+            r.SetBounds(0, y, w, r.WantedHeight());
+            y += r.Height;
+        }
+    }
+
+    void LayoutFooter()
+    {
+        clean.Location = new Point(footer.Width - Theme.S(20) - clean.Width, (footer.Height - clean.Height) / 2);
+        survey.Location = new Point(clean.Left - Theme.S(10) - survey.Width, clean.Top);
+        summary.SetBounds(Theme.S(20), 0, Math.Max(10, survey.Left - Theme.S(40)), footer.Height);
+    }
+
+    string Selection()
+    {
+        var sb = new StringBuilder();
+        foreach (CleanRow r in rows)
+        {
+            if (!r.Checked) continue;
+            sb.Append(r.C.Id);
+            foreach (CleanOption o in r.C.Options) sb.Append(o.Key).Append(o.Value ? "1" : "0");
+            sb.Append(';');
+        }
+        return sb.ToString();
+    }
+
+    void UpdateButtons()
+    {
+        if (worker != null) return;
+        string sel = Selection();
+        bool any = sel.Length > 0;
+        survey.Enabled = any;
+        clean.Text = "Clean";
+        clean.Enabled = any && sel == surveyedFor;
+
+        int n = 0, admin = 0; long bytes = 0; bool have = true;
+        foreach (CleanRow r in rows)
+        {
+            if (!r.Checked) continue;
+            n++;
+            if (r.C.Admin != AdminNeed.None) admin++;
+            if (r.Result != null && !r.ResultIsClean) bytes += r.Result.Bytes; else have = false;
+        }
+        if (!any) summary.Text = "Nothing selected.";
+        else if (sel != surveyedFor) summary.Text = "Selected: " + Format.Count(n, "item", "items") + ". Survey first to see what would go.";
+        else summary.Text = "Selected: " + Format.Count(n, "item", "items") + (have ? ", " + Format.Bytes(bytes) : "") + "." +
+            (admin > 0 && !Elevation.IsAdmin ? " " + admin + " need admin." : "");
+    }
+
+    void RowKeys(object sender, KeyEventArgs e)
+    {
+        int i = rows.IndexOf((CleanRow)sender);
+        if (e.KeyCode == Keys.Down && i + 1 < rows.Count) { rows[i + 1].Focus(); scroll.ScrollControlIntoView(rows[i + 1]); e.Handled = true; }
+        if (e.KeyCode == Keys.Up && i > 0) { rows[i - 1].Focus(); scroll.ScrollControlIntoView(rows[i - 1]); e.Handled = true; }
+    }
+
+    // Runs the selection on a worker thread: a survey (count only) or a clean.
+    void Start(bool surveyOnly)
+    {
+        if (worker != null) return;
+        string sel = Selection();
+        if (sel.Length == 0) return;
+        if (!surveyOnly && sel != surveyedFor) return;   // survey before scrub
+
+        var chosen = new List<CleanRow>();
+        foreach (CleanRow r in rows) if (r.Checked) chosen.Add(r);
+        var ctx = new CleanContext { Survey = surveyOnly, User = true, Admin = Elevation.IsAdmin };
+        foreach (CleanRow r in chosen) foreach (CleanOption o in r.C.Options) ctx.Options[o.Key] = o.Value;
+        ctx.Progress = text => BeginInvoke((Action)(() => { summary.Text = text; }));
+        running = ctx;
+
+        foreach (CleanRow r in chosen) { r.Busy = surveyOnly ? "Counting..." : "Waiting..."; r.Invalidate(); }
+        survey.Enabled = false;
+        clean.Text = "Stop";
+        clean.Enabled = true;
+        summary.Text = surveyOnly ? "Surveying..." : "Cleaning...";
+
+        worker = new Thread(() =>
+        {
+            var results = new Dictionary<string, CleanResult>();
+            bool cancelled = false;
+            foreach (CleanRow r in chosen)
+            {
+                var res = new CleanResult { Id = r.C.Id };
+                CleanRow row = r;
+                BeginInvoke((Action)(() => { row.Busy = surveyOnly ? "Counting..." : "Cleaning..."; row.Invalidate(); }));
+                try { r.C.Run(ctx, res); }
+                catch (OperationCanceledException) { cancelled = true; }
+                catch (Exception ex) { res.Error = ex.Message; }
+                results[r.C.Id] = res;
+                CleanResult done = res;
+                BeginInvoke((Action)(() => row.SetResult(done, !surveyOnly)));
+                if (cancelled) break;
+            }
+            BeginInvoke((Action)(() => Finished(surveyOnly, sel, results, cancelled, chosen)));
+        });
+        worker.IsBackground = true;
+        worker.Start();
+    }
+
+    void Stop()
+    {
+        if (running != null) running.Cancel = true;
+        clean.Enabled = false;
+        summary.Text = "Stopping...";
+    }
+
+    void Finished(bool surveyOnly, string sel, Dictionary<string, CleanResult> results, bool cancelled, List<CleanRow> chosen)
+    {
+        worker = null;
+        running = null;
+        foreach (CleanRow r in chosen) if (!results.ContainsKey(r.C.Id)) { r.Busy = null; r.Invalidate(); }
+        long bytes = 0, items = 0, skipped = 0; int admin = 0, failed = 0;
+        foreach (CleanResult res in results.Values)
+        {
+            bytes += res.Bytes; items += res.Items; skipped += res.Skipped;
+            if (res.NeedsAdmin) admin++;
+            if (res.Error != null) failed++;
+        }
+
+        lastWasClean = !surveyOnly;
+        string text;
+        if (surveyOnly)
+        {
+            surveyedFor = cancelled ? null : sel;
+            Settings.Set("HygieneLastSurvey", DateTime.UtcNow.ToString("o"));
+            text = cancelled ? "Survey stopped." : "Would clean " + Format.Count(items, "item", "items") + (bytes > 0 ? ", " + Format.Bytes(bytes) : "") + ".";
+        }
+        else
+        {
+            surveyedFor = null;       // the next clean needs a fresh survey
+            Settings.Set("HygieneLastClean", DateTime.UtcNow.ToString("o"));
+            text = (cancelled ? "Stopped. " : "") + "Cleaned " + Format.Count(items, "item", "items") + (bytes > 0 ? ", freed " + Format.Bytes(bytes) : "") + ".";
+        }
+        if (skipped > 0) text += " " + skipped.ToString("N0") + " in use, left in place.";
+        if (admin > 0) text += " Parts that need admin were skipped.";
+        if (failed > 0) text += " " + failed + " failed.";
+        summary.Text = text;
+        clean.Text = "Clean";
+        survey.Enabled = true;
+        clean.Enabled = surveyOnly && !cancelled;
+        LayoutRows();
+        if (!surveyOnly) UpdateButtonsKeepText();
+    }
+
+    void UpdateButtonsKeepText()
+    {
+        string keep = summary.Text;
+        UpdateButtons();
+        summary.Text = keep;
+    }
+}
+
+static class Elevation
+{
+    public static readonly bool IsAdmin = Check();
+
+    static bool Check()
+    {
+        try
+        {
+            var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+}
