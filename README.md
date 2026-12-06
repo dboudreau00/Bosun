@@ -124,6 +124,8 @@ Hull is about the disks. **Drives** shows one bar per drive with its free space,
 
 **Disk health** lists each physical disk (model, NVMe/SATA/USB, SSD or hard disk, size) with the health Windows reports for it. **Show wear and temperature** reads the disks' reliability counters (needs admin): how worn an SSD is, its temperature, hours powered on and any unrecoverable read errors. Some disks, especially USB and virtual ones, report none.
 
+**Big folders** finds what takes space. **Scan...** picks your profile or a drive and adds up every folder in the background (links are not followed, and **Stop** ends it). The 20 largest folders inside are listed with a bar against the total; click one to look inside it, **Up** to go back, and **Open** to show it in Explorer. It reads only; nothing is moved or deleted.
+
 ### Logbook
 
 The **Logbook** link under the tiles on Home (or `Bosun.exe logbook`) opens an optional record of what Bosun did. It is off by default. When on, each action adds one line to `%LOCALAPPDATA%\Bosun\logbook.txt`, for example `2026-12-05T21:14:03Z hygiene.temp-files ok 812 items 1.7 GB in-use 14`. It holds counts and sizes only: never file names, window titles or registry values. **Clear** deletes the file.

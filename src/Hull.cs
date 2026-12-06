@@ -177,6 +177,106 @@ class DiskCounters : Cleaner
     }
 }
 
+// Folder sizes under a root, computed once per scan. Links are never followed (same rule as cleaning).
+class FolderScan
+{
+    public readonly string Root;
+    public readonly Dictionary<string, long> Sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+    public readonly Dictionary<string, long> Files = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+    public long FileCount, Denied;
+    public volatile bool Cancel;
+    public Action<string> Progress;
+    const int KeepDepth = 6;
+
+    public FolderScan(string root) { Root = root.TrimEnd('\\') + (root.EndsWith(":\\") || root.EndsWith(":") ? "\\" : ""); }
+
+    public long Run() { return Size(Root, 0); }
+
+    long Size(string dir, int depth)
+    {
+        if (Cancel) throw new OperationCanceledException();
+        long total = 0, files = 0;
+        FileSystemInfo[] entries;
+        try { entries = new DirectoryInfo(dir).GetFileSystemInfos(); }
+        catch { Denied++; return 0; }
+        foreach (FileSystemInfo e in entries)
+        {
+            FileAttributes a;
+            try { a = e.Attributes; } catch { continue; }
+            if ((a & FileAttributes.ReparsePoint) != 0) continue;
+            if ((a & FileAttributes.Directory) != 0) { total += Size(e.FullName, depth + 1); continue; }
+            try { total += ((FileInfo)e).Length; } catch { }
+            files++;
+            if (++FileCount % 5000 == 0 && Progress != null) Progress(FileCount.ToString("N0") + " files");
+        }
+        if (depth <= KeepDepth) { Sizes[dir] = total; Files[dir] = files; }
+        return total;
+    }
+
+    // The largest folders directly inside dir, if this scan reached that deep.
+    public List<KeyValuePair<string, long>> Children(string dir)
+    {
+        var list = new List<KeyValuePair<string, long>>();
+        string prefix = dir.TrimEnd('\\') + "\\";
+        foreach (KeyValuePair<string, long> kv in Sizes)
+        {
+            if (!kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (kv.Key.Substring(prefix.Length).IndexOf('\\') >= 0) continue;
+            list.Add(kv);
+        }
+        list.Sort((a, b) => b.Value.CompareTo(a.Value));
+        return list;
+    }
+
+    public bool Has(string dir) { return Sizes.ContainsKey(dir.TrimEnd('\\')) || Sizes.ContainsKey(dir); }
+}
+
+// One folder in the big-folders list: click to look inside it; Open shows it in Explorer.
+class FolderRow : Control
+{
+    public readonly string Path;
+    readonly long size, total;
+    public readonly FlatButton Open = new FlatButton();
+    bool hover;
+
+    public FolderRow(string path, long size, long total)
+    {
+        Path = path; this.size = size; this.total = total;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Height = Theme.S(54);
+        Cursor = Cursors.Hand;
+        Open.Outline = true;
+        Open.Text = "Open";
+        Open.Font = Theme.Small;
+        Open.Size = new Size(Theme.S(64), Theme.S(26));
+        Controls.Add(Open);
+        AccessibleRole = AccessibleRole.PushButton;
+        AccessibleName = System.IO.Path.GetFileName(path) + ", " + Format.Bytes(size);
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Open.Location = new Point(Width - Theme.S(30) - Open.Width, (Height - Open.Height) / 2); }
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var card = new RectangleF(Theme.S(14) + 0.5f, Theme.S(2) + 0.5f, Width - Theme.S(28) - 1, Height - Theme.S(4) - 1);
+        Theme.FillRound(g, Theme.Surface, card, Theme.S(8));
+        Theme.DrawRound(g, hover ? Theme.BorderStrong : Theme.Border, card, Theme.S(8), 1f);
+        var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+        int x = (int)card.X + Theme.S(16), right = Open.Left - Theme.S(14);
+        int sizeW = Theme.S(90);
+        TextRenderer.DrawText(g, Format.Bytes(size), Theme.UiSemibold, new Rectangle(right - sizeW, (int)card.Y + Theme.S(8), sizeW, Theme.S(22)), Theme.Text, flags | TextFormatFlags.Right);
+        TextRenderer.DrawText(g, System.IO.Path.GetFileName(Path), Theme.UiSemibold, new Rectangle(x, (int)card.Y + Theme.S(8), right - sizeW - x - Theme.S(10), Theme.S(22)), Theme.Text, flags);
+        var bar = new RectangleF(x, card.Y + Theme.S(36), right - x, Theme.S(5));
+        Theme.FillRound(g, Theme.ChipBg, bar, bar.Height / 2);
+        if (total > 0) Theme.FillRound(g, Theme.Accent, new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, bar.Width * size / total), bar.Height), bar.Height / 2);
+    }
+}
+
 class HullPage : DeckPage
 {
     protected readonly Panel scroll = new Panel();
@@ -186,6 +286,14 @@ class HullPage : DeckPage
     readonly FlatButton counters = new FlatButton();
     readonly List<GlanceRow> healthRows = new List<GlanceRow>();
     Dictionary<string, string> counterLines;
+    readonly Label bigHeading = new Label();
+    readonly FlatButton scan = new FlatButton();
+    readonly FlatButton up = new FlatButton();
+    readonly Label where = new Label();
+    readonly List<FolderRow> folderRows = new List<FolderRow>();
+    FolderScan current;
+    string shown;
+    Thread scanner;
     protected bool busy;
 
     public HullPage(MainForm host) : base(host)
@@ -212,6 +320,28 @@ class HullPage : DeckPage
         counters.Click += delegate { ReadCounters(); };
         host.Tips.SetToolTip(counters, "Each disk's reliability counters (needs admin)");
         scroll.Controls.Add(counters);
+        bigHeading.Text = "Big folders";
+        Heading(bigHeading);
+        scan.Outline = true;
+        scan.Text = "Scan...";
+        scan.Font = Theme.Small;
+        scan.Height = Theme.S(28);
+        scan.Width = Theme.S(84);
+        scan.Click += delegate { if (scanner != null) current.Cancel = true; else ScanMenu(); };
+        up.Outline = true;
+        up.Text = "Up";
+        up.Font = Theme.Small;
+        up.Size = new Size(Theme.S(52), Theme.S(28));
+        up.Visible = false;
+        up.Click += delegate { if (shown != null) Show(System.IO.Path.GetDirectoryName(shown.TrimEnd('\\')) ?? current.Root); };
+        where.AutoSize = false;
+        where.AutoEllipsis = true;
+        where.Font = Theme.Small;
+        where.TextAlign = ContentAlignment.MiddleLeft;
+        where.Text = "Find what takes space: pick a drive or your profile.";
+        scroll.Controls.Add(scan);
+        scroll.Controls.Add(up);
+        scroll.Controls.Add(where);
         Controls.Add(scroll);
         LoadHealth();
     }
@@ -240,6 +370,87 @@ class HullPage : DeckPage
     }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); LoadHealth(); }
+
+    void ScanMenu()
+    {
+        var menu = new ContextMenuStrip { Renderer = new ThemedRenderer(), Font = Theme.Ui, ShowImageMargin = false };
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        menu.Items.Add("Your profile", null, delegate { StartScan(profile); });
+        foreach (DriveBar d in bars)
+        {
+            string root = d.Drive.Name;
+            if (d.Drive.DriveType == DriveType.Fixed || d.Drive.DriveType == DriveType.Removable)
+                menu.Items.Add("Drive " + root.TrimEnd('\\'), null, delegate { StartScan(root); });
+        }
+        menu.Closed += delegate { BeginInvoke((Action)(() => menu.Dispose())); };
+        menu.Show(scan, new Point(0, scan.Height));
+    }
+
+    void StartScan(string root)
+    {
+        if (scanner != null) return;
+        var s = new FolderScan(root);
+        current = s;
+        scan.Text = "Stop";
+        where.Text = "Scanning " + root + "...";
+        s.Progress = text => BeginInvoke((Action)(() => { where.Text = "Scanning " + root + ": " + text; }));
+        scanner = new Thread(() =>
+        {
+            long total = 0;
+            bool stopped = false;
+            try { total = s.Run(); }
+            catch (OperationCanceledException) { stopped = true; }
+            BeginInvoke((Action)(() =>
+            {
+                scanner = null;
+                scan.Text = "Scan...";
+                if (stopped) { where.Text = "Scan stopped."; current = null; ClearRows(); return; }
+                Logbook.Write("hull.big-folders", "scanned " + s.FileCount + " files");
+                Show(s.Root);
+            }));
+        }, 16 * 1024 * 1024);   // deep folder trees recurse; give the walk room
+        scanner.IsBackground = true;
+        scanner.Start();
+    }
+
+    void ClearRows()
+    {
+        foreach (FolderRow r in folderRows) { scroll.Controls.Remove(r); r.Dispose(); }
+        folderRows.Clear();
+    }
+
+    // Lists the largest folders inside dir (rescanning it if the first scan did not go that deep).
+    void Show(string dir)
+    {
+        if (current == null) return;
+        string key = current.Sizes.ContainsKey(dir) ? dir : dir.TrimEnd('\\');
+        if (!current.Sizes.ContainsKey(key)) { current = null; StartScan(dir); return; }
+        shown = key;
+        ClearRows();
+        long total = current.Sizes[key];
+        foreach (KeyValuePair<string, long> kv in current.Children(key))
+        {
+            if (folderRows.Count >= 20) break;
+            var row = new FolderRow(kv.Key, kv.Value, total);
+            string path = kv.Key;
+            row.Click += delegate { Show(path); };
+            row.Open.Click += delegate
+            {
+                try { System.Diagnostics.Process.Start(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + path + "\""); }
+                catch { }
+            };
+            folderRows.Add(row);
+            scroll.Controls.Add(row);
+        }
+        long files;
+        current.Files.TryGetValue(key, out files);
+        bool isRoot = string.Equals(key.TrimEnd('\\'), current.Root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        up.Visible = !isRoot;
+        where.Text = key + ": " + Format.Bytes(total) + (folderRows.Count == 0 ? ", no folders inside" : "") +
+            (current.Denied > 0 && isRoot ? "  (" + current.Denied.ToString("N0") + " folders could not be read)" : "");
+        LayoutAll();
+        ApplyTheme();
+    }
 
     void ReadCounters()
     {
@@ -302,6 +513,14 @@ class HullPage : DeckPage
         counters.Location = new Point(w - Theme.S(30) - counters.Width, y + Theme.S(4));
         y += Theme.S(34);
         foreach (GlanceRow r in healthRows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
+        y += Theme.S(8);
+        bigHeading.SetBounds(Theme.S(16), y, w - Theme.S(48) - scan.Width, Theme.S(30));
+        scan.Location = new Point(w - Theme.S(30) - scan.Width, y + Theme.S(4));
+        y += Theme.S(34);
+        up.Location = new Point(Theme.S(16), y);
+        where.SetBounds(up.Visible ? up.Right + Theme.S(10) : Theme.S(16), y, w - Theme.S(60) - (up.Visible ? up.Width : 0), Theme.S(28));
+        y += Theme.S(34);
+        foreach (FolderRow r in folderRows) { r.SetBounds(0, y, w, r.Height); y += r.Height; }
         LayoutMore(y, w);
     }
 }
