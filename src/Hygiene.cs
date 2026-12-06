@@ -84,6 +84,7 @@ static class Cleaners
     public static readonly Cleaner[] All =
     {
         new TempFilesCleaner(),
+        new PrefetchCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -253,6 +254,30 @@ static class FileClean
         }
     }
 
+    // Deletes the files directly in dir that match one of the patterns (no sub-folders).
+    public static void DeleteTopFiles(string dir, string[] patterns, CleanContext ctx, CleanResult r)
+    {
+        string why;
+        string root = SafeRoot(dir, out why);
+        if (root == null) { r.Note("Skipped: " + why + "."); return; }
+        foreach (string pattern in patterns)
+        {
+            FileInfo[] files;
+            try { files = new DirectoryInfo(root).GetFiles(pattern, SearchOption.TopDirectoryOnly); }
+            catch { r.Note(root + " could not be read."); return; }
+            foreach (FileInfo f in files)
+            {
+                ctx.Check();
+                if ((f.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                long size = 0;
+                try { size = f.Length; } catch { }
+                if (ctx.Survey) { r.Items++; r.Bytes += size; continue; }
+                int done = Delete(f.FullName, root);
+                if (done == 1) { r.Items++; r.Bytes += size; } else if (done == 0) r.Skipped++;
+            }
+        }
+    }
+
     static bool Newer(FileSystemInfo e, DateTime cutoff)
     {
         try { return e.LastWriteTimeUtc > cutoff || e.CreationTimeUtc > cutoff; }
@@ -331,6 +356,69 @@ class TempFilesCleaner : Cleaner
         }
         else r.NeedsAdmin = true;
         if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " in use and will be left.");
+    }
+}
+
+class PrefetchCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.clear-prefetch"; } }
+    public override string Name { get { return "Prefetch data"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Records of which programs ran and when"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+    static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Prefetch"); } }
+    public override string[] Details { get { return new[] { Dir + "\\*.pf and *.db", "Windows rebuilds these as programs start." }; } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        if (!Directory.Exists(Dir)) { r.Note("There is no Prefetch folder."); return; }
+        ctx.Report("Prefetch data");
+        FileClean.DeleteTopFiles(Dir, new[] { "*.pf", "*.db" }, ctx, r);
+        if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " in use and will be left.");
+    }
+}
+
+// Runs one cleaner: the parts that need no admin here, the admin part in the elevated helper
+// (or here too when Bosun itself runs as administrator).
+static class Runner
+{
+    public static void RunOne(Cleaner c, CleanContext ctx, CleanResult res)
+    {
+        ctx.Admin = Elevation.IsAdmin;
+        if (c.Admin != AdminNeed.All || Elevation.IsAdmin) c.Run(ctx, res);
+        else res.NeedsAdmin = true;
+        if (!Elevation.IsAdmin && c.Admin != AdminNeed.None)
+        {
+            ctx.Check();
+            var opts = new Dictionary<string, bool>();
+            foreach (CleanOption o in c.Options) opts[o.Key] = ctx.Option(o.Key, o.Default);
+            res.Add(Helper.Run(c.Id, ctx.Survey, opts, ctx.Progress));
+            if (ctx.Cancel) throw new OperationCanceledException();
+        }
+    }
+
+    // Bosun.exe --survey id[,id...]: counts only and prints one line per item (for checks and scripts).
+    public static int SurveyCli(string ids)
+    {
+        int bad = 0;
+        foreach (string id in ids.Split(','))
+        {
+            Cleaner c = Cleaners.Find(id.Trim());
+            if (c == null) { Console.WriteLine(id + "\tunknown"); bad++; continue; }
+            var ctx = new CleanContext { Survey = true };
+            foreach (CleanOption o in c.Options) ctx.Options[o.Key] = o.Value;
+            var r = new CleanResult { Id = c.Id };
+            try { RunOne(c, ctx, r); }
+            catch (Exception ex) { r.Error = ex.Message; }
+            Console.WriteLine(c.Id + "\titems=" + r.Items + "\tbytes=" + r.Bytes + "\tskipped=" + r.Skipped +
+                "\tneeds-admin=" + (r.NeedsAdmin ? "yes" : "no") + (r.Error != null ? "\terror=" + r.Error : "") +
+                (r.Notes.Count > 0 ? "\tnotes=" + string.Join(" | ", r.Notes.ToArray()) : ""));
+            if (r.Error != null) bad++;
+        }
+        Helper.Stop();
+        return bad == 0 ? 0 : 1;
     }
 }
 
@@ -728,7 +816,7 @@ class HygienePage : DeckPage
 
         var chosen = new List<CleanRow>();
         foreach (CleanRow r in rows) if (r.Checked) chosen.Add(r);
-        var ctx = new CleanContext { Survey = surveyOnly, User = true, Admin = Elevation.IsAdmin };
+        var ctx = new CleanContext { Survey = surveyOnly, User = true };
         foreach (CleanRow r in chosen) foreach (CleanOption o in r.C.Options) ctx.Options[o.Key] = o.Value;
         ctx.Progress = text => BeginInvoke((Action)(() => { summary.Text = text; }));
         running = ctx;
@@ -748,7 +836,7 @@ class HygienePage : DeckPage
                 var res = new CleanResult { Id = r.C.Id };
                 CleanRow row = r;
                 BeginInvoke((Action)(() => { row.Busy = surveyOnly ? "Counting..." : "Cleaning..."; row.Invalidate(); }));
-                try { r.C.Run(ctx, res); }
+                try { Runner.RunOne(r.C, ctx, res); }
                 catch (OperationCanceledException) { cancelled = true; }
                 catch (Exception ex) { res.Error = ex.Message; }
                 results[r.C.Id] = res;
@@ -759,12 +847,14 @@ class HygienePage : DeckPage
             BeginInvoke((Action)(() => Finished(surveyOnly, sel, results, cancelled, chosen)));
         });
         worker.IsBackground = true;
+        worker.SetApartmentState(ApartmentState.STA);   // the UAC prompt for the admin helper
         worker.Start();
     }
 
     void Stop()
     {
         if (running != null) running.Cancel = true;
+        Helper.Cancel();
         clean.Enabled = false;
         summary.Text = "Stopping...";
     }
@@ -797,7 +887,7 @@ class HygienePage : DeckPage
             text = (cancelled ? "Stopped. " : "") + "Cleaned " + Format.Count(items, "item", "items") + (bytes > 0 ? ", freed " + Format.Bytes(bytes) : "") + ".";
         }
         if (skipped > 0) text += " " + skipped.ToString("N0") + " in use, left in place.";
-        if (admin > 0) text += " Parts that need admin were skipped.";
+        if (admin > 0) text += Helper.Declined ? " Admin was declined, so parts that need it were skipped." : " Parts that need admin were skipped.";
         if (failed > 0) text += " " + failed + " failed.";
         summary.Text = text;
         clean.Text = "Clean";
@@ -812,20 +902,5 @@ class HygienePage : DeckPage
         string keep = summary.Text;
         UpdateButtons();
         summary.Text = keep;
-    }
-}
-
-static class Elevation
-{
-    public static readonly bool IsAdmin = Check();
-
-    static bool Check()
-    {
-        try
-        {
-            var id = System.Security.Principal.WindowsIdentity.GetCurrent();
-            return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
-        }
-        catch { return false; }
     }
 }

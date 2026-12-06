@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Bosun")]
 [assembly: AssemblyProduct("Bosun")]
-[assembly: AssemblyVersion("0.0.8.0")]
-[assembly: AssemblyFileVersion("0.0.8.0")]
+[assembly: AssemblyVersion("0.0.9.0")]
+[assembly: AssemblyFileVersion("0.0.9.0")]
 
 static class Native
 {
@@ -399,8 +399,12 @@ static class Program
 {
     [STAThread]
     // Bosun.exe [deck]   e.g. "Bosun.exe display" opens straight on that deck.
-    static void Main(string[] args)
+    static int Main(string[] args)
     {
+        // The elevated helper: no window, serves admin jobs to the Bosun that started it.
+        if (args.Length == 2 && args[0] == "--elevated") return Helper.Serve(args[1]);
+        if (args.Length == 2 && args[0] == "--survey") return Runner.SurveyCli(args[1]);
+
         // Per-monitor DPI awareness so window and monitor coordinates are real pixels.
         try { if (!Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) Native.SetProcessDPIAware(); }
         catch (EntryPointNotFoundException) { Native.SetProcessDPIAware(); }
@@ -411,5 +415,7 @@ static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.Run(new MainForm(args.Length > 0 ? args[0] : null));
+        Helper.Stop();
+        return 0;
     }
 }
