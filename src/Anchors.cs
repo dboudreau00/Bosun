@@ -68,6 +68,7 @@ static class Anchors
         try { Runner.RunOne(Find("anchors.drop"), ctx, r); }
         catch (Exception ex) { r.Error = ex.Message; }
         made = r.Error == null && !r.NeedsAdmin && r.Items > 0;
+        Logbook.Write("anchors.drop", made ? "made" : r.Error != null ? "failed" : r.NeedsAdmin ? "skipped (admin)" : "none (daily limit)");
         if (made) Settings.Set("LastAnchor", DateTime.UtcNow.ToString("o"));
         if (r.Error != null) return "No restore point: " + r.Error;
         if (r.NeedsAdmin) return Helper.Declined ? "No restore point: admin was declined." : "No restore point: it needs admin.";

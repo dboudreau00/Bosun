@@ -450,6 +450,7 @@ class RiggingPage : DeckPage
                 busy = false;
                 row.Button.Enabled = true;
                 row.Read();
+                Logbook.Write(s.Id, res.Error != null ? "failed" : res.NeedsAdmin ? "skipped (admin)" : row.On ? "on" : "stopped");
                 if (res.Error != null) row.SetMessage("Failed: " + res.Error, true);
                 else if (res.NeedsAdmin) row.SetMessage(Helper.Declined ? "Admin was declined, so nothing changed." : "This needs admin; nothing changed.", true);
                 else row.SetMessage(res.Notes.Count > 0 ? string.Join(" ", res.Notes.ToArray()) : (row.On ? "Turned back on." : "Stopped. Turn back on restores the earlier settings."), res.Notes.Count > 0);

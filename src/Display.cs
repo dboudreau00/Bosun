@@ -699,6 +699,7 @@ class DisplayPage : DeckPage
         if (!Native.IsWindow(it.Handle)) { SetStatus("That window has closed.", true); Reload(); return; }
 
         string error = WindowOps.MoveTo(it.Handle, target.WorkingArea);
+        Logbook.Write("display.move", error == null ? "ok to " + Monitors.Name(target) : "failed");
         if (error != null) { SetStatus(error, true); return; }
         SetStatus("Moved " + it.Title + " to " + Monitors.Name(target) + ".", false);
         keepHandle = it.Handle;
@@ -732,6 +733,7 @@ class DisplayPage : DeckPage
         string text = "Moved " + moved + (moved == 1 ? " window" : " windows") + " to " + Monitors.Name(target) + ".";
         if (admin > 0) text += " " + admin + " run" + (admin == 1 ? "s" : "") + " as administrator and stayed put.";
         if (failed > 0) text += " " + failed + " could not be moved.";
+        Logbook.Write("display.gather", "moved " + moved + " to " + Monitors.Name(target) + (admin > 0 ? " admin " + admin : "") + (failed > 0 ? " failed " + failed : ""));
         SetStatus(text, admin + failed > 0 && moved == 0);
         Reload();
     }

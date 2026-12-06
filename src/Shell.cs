@@ -148,6 +148,7 @@ class Tile : Control
 class HomePage : DeckPage
 {
     readonly List<Tile> tiles = new List<Tile>();
+    readonly FlatButton logbook = new FlatButton();
     const int Columns = 2;
 
     public HomePage(MainForm host) : base(host)
@@ -162,6 +163,12 @@ class HomePage : DeckPage
             tiles.Add(t);
             Controls.Add(t);
         }
+        logbook.Text = "Logbook";
+        logbook.Font = Theme.Ui;
+        logbook.Height = Theme.S(32);
+        logbook.Width = TextRenderer.MeasureText(logbook.Text, logbook.Font).Width + Theme.S(28);
+        logbook.Click += delegate { Host.Open(new LogbookDeck()); };
+        Controls.Add(logbook);
         Resize += delegate { LayoutTiles(); };
     }
 
@@ -175,6 +182,8 @@ class HomePage : DeckPage
             int row = i / Columns, col = i % Columns;
             tiles[i].SetBounds(pad + col * (w + gap) + AutoScrollPosition.X, pad + row * (h + gap) + AutoScrollPosition.Y, Math.Max(w, Theme.S(120)), h);
         }
+        int rows = (tiles.Count + Columns - 1) / Columns;
+        logbook.Location = new Point(pad - Theme.S(8) + AutoScrollPosition.X, pad + rows * (h + gap) + AutoScrollPosition.Y);
     }
 
     public override void Reload()
@@ -256,6 +265,7 @@ class MainForm : Form
         Activated += delegate { if (page != null) page.Reload(); };
 
         IDeck start = Decks.Find(startDeck);
+        if (start == null && string.Equals(startDeck, "logbook", StringComparison.OrdinalIgnoreCase)) start = new LogbookDeck();
         if (start != null) Open(start); else GoHome();
         ApplyTheme();
     }
@@ -267,7 +277,7 @@ class MainForm : Form
 
     public void Open(IDeck d)
     {
-        Settings.Set("LastDeck", d.Id);
+        if (Decks.Find(d.Id) != null) Settings.Set("LastDeck", d.Id);
         Show(d, d.CreatePage(this));
     }
 
