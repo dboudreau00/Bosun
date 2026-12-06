@@ -39,6 +39,7 @@ static class AdminActions
     public static Cleaner Find(string id) { if (id == "rigging.startup-machine") return new StartupMachineSwitch();
         if (id == "rigging.startup-impact") return new StartupDelays();
         if (id == "hull.health") return new DiskCounters();
+        if (id == "hull.retrim") return new DriveOptimize();
         return Cleaners.Find(id) ?? Switches.Find(id) ?? Anchors.Find(id); }
 }
 
