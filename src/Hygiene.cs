@@ -98,6 +98,7 @@ static class Cleaners
         new MuiCacheCleaner(),
         new ShredCleaner(),
         new RecycleBinCleaner(),
+        new ThumbnailCacheCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1045,6 +1046,27 @@ class RecycleBinCleaner : Cleaner
         int hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x1 | 0x2 | 0x4);   // no confirmation, no progress, no sound
         if (hr == 0) { r.Items = q.Items; r.Bytes = q.Size; }
         else r.Error = "Windows could not empty the Recycle Bin (0x" + hr.ToString("X8") + ").";
+    }
+}
+
+class ThumbnailCacheCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.thumbcache"; } }
+    public override string Name { get { return "Thumbnail and icon cache"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Explorer's saved picture previews and icons"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\Windows\Explorer"); } }
+    public override string[] Details
+    {
+        get { return new[] { @"%LOCALAPPDATA%\Microsoft\Windows\Explorer\thumbcache_*.db and iconcache_*.db", "Explorer keeps most of them open; those are freed after you sign out." }; }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User || !Directory.Exists(Dir)) return;
+        FileClean.DeleteTopFiles(Dir, new[] { "thumbcache_*.db", "iconcache_*.db" }, ctx, r);
+        if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " in use by Explorer and will be left until you sign out.");
     }
 }
 
