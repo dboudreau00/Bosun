@@ -32,6 +32,8 @@ When a window is off your main display, the **Display** tile says so in orange a
 
 The window comes back to the monitor you picked and is brought to the front.
 
+**Bring all here** moves every window that is on another monitor, or off screen, to the monitor picked under **Move to**, in one go. The button shows how many windows that is. Minimized windows stay minimized and open on the new monitor next time.
+
 ![After the move, the window is on the main display](docs/screenshots/02-brought-back.png)
 
 The map under **Move to** shows your monitors as they are arranged in Windows display settings. Click one to send windows there; the button names the monitor it will use.
