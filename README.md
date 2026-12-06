@@ -118,6 +118,10 @@ Anchors makes System Restore points, so a change can be undone from Windows' own
 - If System Protection is off for the system drive, Bosun says so and does not turn it on.
 - Windows makes at most one restore point a day by default. When it skips one, Bosun says so rather than claiming it worked.
 
+### Hull
+
+Hull is about the disks. **Drives** shows one bar per drive with its free space, size, file system and whether it is an SSD or a hard disk; the bar turns orange below 10% free. The Home tile shows the system drive's free space.
+
 ### Logbook
 
 The **Logbook** link under the tiles on Home (or `Bosun.exe logbook`) opens an optional record of what Bosun did. It is off by default. When on, each action adds one line to `%LOCALAPPDATA%\Bosun\logbook.txt`, for example `2026-12-05T21:14:03Z hygiene.temp-files ok 812 items 1.7 GB in-use 14`. It holds counts and sizes only: never file names, window titles or registry values. **Clear** deletes the file.
