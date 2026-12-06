@@ -93,6 +93,22 @@ Bosun never follows a link out of the folder it is cleaning. Each file is opened
 
 ### Rigging
 
+**Schedules** run a chain of steps on their own: once, every day, every week on the days you pick, or at sign-in. **New schedule** opens the editor: a name, when it runs, and the steps in order (as many as you need):
+
+| Step | Does |
+| --- | --- |
+| Clean the items ticked in Hygiene | Cleans the items ticked in Hygiene when the step is added, with their options |
+| Make a restore point | As in Anchors |
+| Bring all windows to the main display | As Bring all in Display |
+| Wait | 1 to 240 minutes |
+| Optimize a drive | As Optimize in Hull |
+| Shut down, Restart | With a 60-second warning from Windows; `shutdown /a` cancels |
+| Sleep, Sign out | Right away |
+
+Steps after Shut down, Restart or Sign out never run, and the editor says so. Each schedule shows when it runs next and what its last run did; **Run now** starts it at once.
+
+Each schedule is a task in Task Scheduler's `\Bosun` folder that runs with your account's highest rights while you are signed in (a locked PC counts), so saving one needs admin. Bosun writes the task itself: the program is always this `Bosun.exe`, and the steps are stored only in the task, which only an administrator can change. If you move `Bosun.exe`, save its schedules again. The editor's copy is kept in `%LOCALAPPDATA%\Bosun\schedules.json`.
+
 Rigging holds Windows settings and background parts. **Stop recording** lists the settings that keep a record of what you do. Each one shows whether it is recording and has one button. Stopping asks first, and Bosun keeps the values from before (in `HKCU\Software\Bosun\Undo`), so **Turn back on** puts back exactly what was there. Changing these needs admin.
 
 | Setting | What stopping it does |
@@ -158,7 +174,7 @@ The list also refreshes each time you switch back to Bosun.
 ## Limits
 
 - Windows will not let a normal program move a window that runs as administrator. Bosun says so when it happens; right-click `Bosun.exe` and choose **Run as administrator** for those.
-- Bosun keeps its settings (colours, the Hygiene selection and options, when it last cleaned, and the values saved by Stop recording) in the registry under `HKCU\Software\Bosun`. The only files it writes of its own are the logbook, when you turn it on, and saved window layouts, when you save one. It makes no network connections. It does not stay running: open it when you need it.
+- Bosun keeps its settings (colours, the Hygiene selection and options, when it last cleaned, and the values saved by Stop recording) in the registry under `HKCU\Software\Bosun`. The only files it writes of its own are the logbook (when you turn it on), saved window layouts and schedules (when you save one), all in `%LOCALAPPDATA%\Bosun`, plus a task per schedule in Task Scheduler. It makes no network connections. It does not stay running: open it when you need it.
 - Not tested with games in exclusive full screen.
 
 ## Build

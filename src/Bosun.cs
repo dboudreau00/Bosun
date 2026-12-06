@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Bosun")]
 [assembly: AssemblyProduct("Bosun")]
-[assembly: AssemblyVersion("0.0.47.0")]
-[assembly: AssemblyFileVersion("0.0.47.0")]
+[assembly: AssemblyVersion("0.0.48.0")]
+[assembly: AssemblyFileVersion("0.0.48.0")]
 
 static class Native
 {
@@ -412,6 +412,9 @@ static class Program
         // Per-monitor DPI awareness so window and monitor coordinates are real pixels.
         try { if (!Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) Native.SetProcessDPIAware(); }
         catch (EntryPointNotFoundException) { Native.SetProcessDPIAware(); }
+
+        // A scheduled run: no window; the steps come from the task's own arguments.
+        if (args.Length == 3 && args[0] == "--scheduled") return Schedules.RunScheduled(args[1], args[2]);
 
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f;
         Theme.LoadMode();

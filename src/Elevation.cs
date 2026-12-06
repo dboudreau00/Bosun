@@ -40,6 +40,7 @@ static class AdminActions
         if (id == "rigging.startup-impact") return new StartupDelays();
         if (id == "hull.health") return new DiskCounters();
         if (id == "hull.retrim") return new DriveOptimize();
+        if (id == "rigging.schedule") return new ScheduleTask();
         return Cleaners.Find(id) ?? Switches.Find(id) ?? Anchors.Find(id); }
 }
 
