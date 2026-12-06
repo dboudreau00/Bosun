@@ -394,6 +394,8 @@ class RiggingPage : DeckPage
         scroll.Controls.Add(delays);
         AddGlance(new GlanceSection("Services that start automatically", "none besides Windows' own", Glances.Services, host.Tips,
             "Services set to start automatically that are not Microsoft's. Read only."));
+        AddGlance(new GlanceSection("Scheduled tasks", "none besides Windows' own", Glances.Tasks, host.Tips,
+            "Scheduled tasks that are not Microsoft's, with their next run. Read only."));
         BuildStartup();
         Controls.Add(scroll);
     }
