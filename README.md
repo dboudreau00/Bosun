@@ -104,6 +104,7 @@ Rigging holds Windows settings and background parts. **Stop recording** lists th
 Below that are read-only lists, each filled when you click **Show**:
 
 - **Services that start automatically**: services set to Automatic that are not Microsoft's, with their publisher, program and whether they are running. A service with no publisher is tagged in orange.
+- **Scheduled tasks**: tasks outside Windows' own folder that are not Microsoft's, with their folder, publisher, program and next run, or Disabled. Some tasks are visible to administrators only.
 
 ### Anchors
 

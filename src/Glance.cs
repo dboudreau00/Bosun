@@ -40,6 +40,58 @@ static class Glances
 
     public static bool IsMicrosoft(string company) { return company != null && company.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0; }
 
+    // Scheduled tasks that are not Microsoft's, with their next run (Task Scheduler's COM interface).
+    // Only the tasks this account may see; some are visible to administrators only.
+    public static List<GlanceLine> Tasks()
+    {
+        var list = new List<GlanceLine>();
+        Type t = Type.GetTypeFromProgID("Schedule.Service");
+        if (t == null) return list;
+        dynamic svc = Activator.CreateInstance(t);
+        try
+        {
+            svc.Connect();
+            Walk(svc.GetFolder("\\"), list);
+        }
+        finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(svc); }
+        list.Sort((a, b) => string.Compare(a.Title, b.Title, StringComparison.OrdinalIgnoreCase));
+        return list;
+    }
+
+    static void Walk(dynamic folder, List<GlanceLine> list)
+    {
+        string path = folder.Path;
+        if (path.StartsWith("\\Microsoft", StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            foreach (dynamic task in folder.GetTasks(1))
+            {
+                string exe = null;
+                try
+                {
+                    foreach (dynamic a in task.Definition.Actions)
+                        if ((int)a.Type == 0) { exe = Environment.ExpandEnvironmentVariables((string)a.Path).Trim('"'); break; }
+                }
+                catch { }
+                string company = Company(exe);
+                if (IsMicrosoft(company)) continue;
+                bool enabled = task.Enabled;
+                DateTime next = task.NextRunTime;
+                string folderName = path == "\\" ? "" : path.TrimStart('\\') + "  \u00B7  ";
+                list.Add(new GlanceLine
+                {
+                    Title = (string)task.Name,
+                    Detail = folderName + (company ?? "Unknown publisher") + (exe != null ? "  \u00B7  " + Path.GetFileName(exe) : ""),
+                    State = !enabled ? "Disabled" : next.Year > 1900 ? "Next " + next.ToString("yyyy-MM-dd HH:mm") : "No next run",
+                    Warm = enabled && company == null,
+                });
+            }
+        }
+        catch { }
+        try { foreach (dynamic sub in folder.GetFolders(0)) Walk(sub, list); }
+        catch { }
+    }
+
     // Services set to start automatically that are not Microsoft's (Win32_Service, no admin needed).
     public static List<GlanceLine> Services()
     {
