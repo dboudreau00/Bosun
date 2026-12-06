@@ -101,6 +101,7 @@ static class Cleaners
         new ThumbnailCacheCleaner(),
         new CrashDumpsCleaner(),
         new ErrorReportsCleaner(),
+        new ShaderCacheCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1151,6 +1152,38 @@ class ErrorReportsCleaner : Cleaner
         if (ctx.User) Clear(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ctx, r);
         if (ctx.Admin) Clear(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), ctx, r);
         else r.NeedsAdmin = true;
+    }
+}
+
+class ShaderCacheCleaner : Cleaner
+{
+    public override string Id { get { return "hygiene.shader-cache"; } }
+    public override string Name { get { return "Graphics shader caches"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Compiled graphics shaders kept by DirectX and the graphics driver"; } }
+    public override string Warning { get { return "Games may stutter once while the caches are rebuilt."; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    static readonly string[] Dirs = { "D3DSCache", @"NVIDIA\DXCache", @"NVIDIA\GLCache", @"AMD\DxCache", @"AMD\GLCache", @"Intel\ShaderCache" };
+    public override string[] Details
+    {
+        get
+        {
+            var d = new List<string>();
+            foreach (string s in Dirs) d.Add(@"%LOCALAPPDATA%\" + s);
+            return d.ToArray();
+        }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        foreach (string s in Dirs)
+        {
+            string d = Path.Combine(local, s);
+            if (Directory.Exists(d)) FileClean.ClearContents(d, ctx, r, null);
+        }
+        if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " in use by a running game or app and will be left.");
     }
 }
 
