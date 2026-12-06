@@ -48,6 +48,21 @@ The button at the top right picks the colours: the Windows setting (the default)
 
 ![Searching for a window](docs/screenshots/04-search.png)
 
+### Hygiene
+
+Hygiene clears the temporary files and usage records Windows piles up. It always works in two steps:
+
+1. Tick what to clean, then click **Survey**. Nothing is changed: each row shows how much it would remove.
+2. Click **Clean**. It is only enabled after a survey of the same selection, so you always see the numbers first.
+
+Each row has a risk tag (Low, Medium or High) and a shield when part of it needs administrator rights. The arrow at the bottom right of a row lists exactly which folders or registry keys it touches. Files that are in use are skipped and counted, never forced.
+
+| Item | What it removes |
+| --- | --- |
+| Temporary files | The contents of your temp folder and the Windows temp folder. **Keep files from the last 24 hours** is on by default, so an installer waiting on a restart keeps its files; turn it off to clear everything that is not in use. |
+
+Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
+
 ## Keyboard
 
 | Key | Does |
@@ -74,7 +89,7 @@ The list also refreshes each time you switch back to Bosun.
 ## Limits
 
 - Windows will not let a normal program move a window that runs as administrator. Bosun says so when it happens; right-click `Bosun.exe` and choose **Run as administrator** for those.
-- Bosun keeps one setting, the colour choice, in the registry under `HKCU\Software\Bosun`. It writes no files and makes no network connections. It does not stay running: open it when you need it.
+- Bosun keeps its settings (colours, the Hygiene selection and options, when it last cleaned) in the registry under `HKCU\Software\Bosun`. It writes no files of its own and makes no network connections. It does not stay running: open it when you need it.
 - Not tested with games in exclusive full screen.
 
 ## Build
