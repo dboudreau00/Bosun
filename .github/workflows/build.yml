@@ -1,0 +1,21 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: build.cmd
+      - name: Check output
+        shell: pwsh
+        run: |
+          $v = (Get-Item Bosun.exe).VersionInfo
+          "Bosun.exe $((Get-Item Bosun.exe).Length) bytes, version $($v.FileVersion)"
+          if ($v.FileDescription -ne 'Bosun') { throw 'unexpected file description' }
