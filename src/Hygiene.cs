@@ -91,6 +91,7 @@ static class Cleaners
         new ShellbagsCleaner(),
         new RunHistoryCleaner(),
         new SearchHistoryCleaner(),
+        new MuiCacheCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -684,6 +685,25 @@ class SearchHistoryCleaner : Cleaner
         if (!ctx.User) return;
         RegClean.ClearKey(WordWheel, true, ctx, r);
         RegClean.ClearKey(TypedPaths, false, ctx, r);
+    }
+}
+
+class MuiCacheCleaner : Cleaner
+{
+    const string Modern = @"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
+    const string Legacy = @"Software\Microsoft\Windows\ShellNoRoam\MUICache";
+    public override string Id { get { return "hygiene.muicache"; } }
+    public override string Name { get { return "Program name cache (MUICache)"; } }
+    public override string Group { get { return "Usage traces"; } }
+    public override string Touches { get { return "The paths and names of programs that have run on this account"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details { get { return new[] { @"HKCU\" + Modern, @"HKCU\" + Legacy, "Windows fills it again as programs run." }; } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        RegClean.ClearKey(Modern, false, ctx, r);
+        RegClean.ClearKey(Legacy, false, ctx, r);
     }
 }
 
