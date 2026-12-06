@@ -36,6 +36,27 @@ static class Monitors
         return "Display " + Number(s) + (side.Length > 0 ? " (" + side + ")" : "");
     }
 
+    // "2560 x 1440, 125%, 144 Hz" from the monitor's current mode and effective DPI.
+    public static string Details(Screen s)
+    {
+        var parts = new List<string>();
+        var dm = new Native.DEVMODE();
+        dm.dmSize = (short)Marshal.SizeOf(typeof(Native.DEVMODE));
+        bool mode = false;
+        try { mode = Native.EnumDisplaySettings(s.DeviceName, -1, ref dm); } catch { }
+        parts.Add(mode ? dm.dmPelsWidth + " x " + dm.dmPelsHeight : s.Bounds.Width + " x " + s.Bounds.Height);
+        try
+        {
+            var pt = new Native.POINT { X = s.Bounds.Left + s.Bounds.Width / 2, Y = s.Bounds.Top + s.Bounds.Height / 2 };
+            IntPtr hMon = Native.MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONEAREST);
+            uint dx, dy;
+            if (Native.GetDpiForMonitor(hMon, 0, out dx, out dy) == 0) parts.Add((int)Math.Round(dx * 100 / 96.0) + "%");
+        }
+        catch { }
+        if (mode && dm.dmDisplayFrequency > 1) parts.Add(dm.dmDisplayFrequency + " Hz");
+        return string.Join(", ", parts.ToArray());
+    }
+
     public static Screen OfWindow(IntPtr hWnd, Screen[] screens)
     {
         IntPtr hMon = Native.MonitorFromWindow(hWnd, Native.MONITOR_DEFAULTTONEAREST);
@@ -434,7 +455,7 @@ class MonitorMap : Control
         if (i != hover)
         {
             hover = i;
-            tip.SetToolTip(this, i >= 0 ? Monitors.Name(screens[i]) + "  " + screens[i].Bounds.Width + "x" + screens[i].Bounds.Height : null);
+            tip.SetToolTip(this, i >= 0 ? Monitors.Name(screens[i]) + ": " + Monitors.Details(screens[i]) : null);
             Invalidate();
         }
         base.OnMouseMove(e);
@@ -471,7 +492,7 @@ class MonitorMap : Control
     {
         readonly MonitorMap map;
         public MapAccessible(MonitorMap m) : base(m) { map = m; }
-        public override string Value { get { return map.Selected != null ? Monitors.Name(map.Selected) : ""; } set { } }
+        public override string Value { get { return map.Selected != null ? Monitors.Name(map.Selected) + ", " + Monitors.Details(map.Selected) : ""; } set { } }
     }
 }
 
