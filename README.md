@@ -90,6 +90,8 @@ Rigging holds Windows settings and background parts. **Stop recording** lists th
 
 Anchors makes System Restore points, so a change can be undone from Windows' own **System Restore**. **Make a restore point** creates one (needs admin). Hygiene has a **Make a restore point first** box, ticked by default whenever a Medium or High item is selected.
 
+**Show restore points** lists the existing ones, newest first, with what made them and how much space System Restore uses (reading the list needs admin, so it waits for the button). **Open System Restore** starts Windows' own tool to roll back.
+
 - Bosun makes restore points and never deletes one.
 - If System Protection is off for the system drive, Bosun says so and does not turn it on.
 - Windows makes at most one restore point a day by default. When it skips one, Bosun says so rather than claiming it worked.
