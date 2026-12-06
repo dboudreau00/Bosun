@@ -36,7 +36,7 @@ The window comes back to the monitor you picked and is brought to the front.
 
 ![After the move, the window is on the main display](docs/screenshots/02-brought-back.png)
 
-The map under **Move to** shows your monitors as they are arranged in Windows display settings. Click one to send windows there; the button names the monitor it will use.
+The map under **Move to** shows your monitors as they are arranged in Windows display settings. Click one to send windows there; the button names the monitor it will use. Point at a monitor to see its resolution, scaling and refresh rate.
 
 ![Picking the monitor on the right](docs/screenshots/03-pick-a-monitor.png)
 
