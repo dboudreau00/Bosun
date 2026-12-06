@@ -88,6 +88,7 @@ static class Switches
     {
         new PrefetchSwitch(),
         new FastStartupSwitch(),
+        new HibernationSwitch(),
     };
 
     public static Switch Find(string id)
@@ -207,6 +208,58 @@ class FastStartupSwitch : Switch
         string v;
         Restore(Key, "HiberbootEnabled", saved.TryGetValue("HiberbootEnabled", out v) ? v : null, 1);
         if (!HibernationOn()) r.Note("Fast Startup also needs hibernation, which is off.");
+    }
+}
+
+class HibernationSwitch : Switch
+{
+    const string Key = @"SYSTEM\CurrentControlSet\Control\Power";
+
+    public override string Id { get { return "rigging.disable-hibernation"; } }
+    public override string Name { get { return "Hibernation"; } }
+    public override string Touches { get { return "Windows keeps hiberfil.sys, a copy of memory, on the system drive"; } }
+    public override string Warning { get { return "Turning it off also turns off Fast Startup and frees the space hiberfil.sys used."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+    public override string[] Details { get { return new[] { "powercfg /hibernate off, and on to turn it back on", @"HKLM\" + Key + ": HibernateEnabled" }; } }
+
+    public static bool Enabled()
+    {
+        int? v = Dword(Key, "HibernateEnabled");
+        return !v.HasValue || v.Value != 0;
+    }
+
+    public override bool IsOn() { return Enabled(); }
+
+    public override string StateNote()
+    {
+        if (!Enabled()) return null;
+        try
+        {
+            var f = new FileInfo(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory), "hiberfil.sys"));
+            if (f.Exists) return "hiberfil.sys uses " + Format.Bytes(f.Length) + ".";
+        }
+        catch { }
+        return null;
+    }
+
+    // powercfg's own first line, e.g. "Hibernation failed with the following error: The request is not supported."
+    static string Reason(string output, string fallback)
+    {
+        foreach (string line in (output ?? "").Split('\n'))
+            if (line.Trim().Length > 0) return line.Trim();
+        return fallback;
+    }
+
+    protected override void TurnOff(CleanContext ctx, CleanResult r)
+    {
+        string o;
+        if (Tool.Run("powercfg.exe", "/hibernate off", 60000, out o) != 0) r.Error = Reason(o, "powercfg could not turn hibernation off.");
+    }
+
+    protected override void TurnBackOn(Dictionary<string, string> saved, CleanContext ctx, CleanResult r)
+    {
+        string o;
+        if (Tool.Run("powercfg.exe", "/hibernate on", 60000, out o) != 0) r.Error = Reason(o, "powercfg could not turn hibernation on.");
     }
 }
 
