@@ -191,6 +191,56 @@ class StartupMachineSwitch : Cleaner
     }
 }
 
+// Reads how much each startup program slowed the boot, from Windows' own Diagnostics-Performance log
+// (event 101: a startup program took longer than usual). Read only; the log needs admin.
+// Each program comes back as a note "file|total ms|delay ms|date", newest event per program.
+class StartupDelays : Cleaner
+{
+    public override string Id { get { return "rigging.startup-impact"; } }
+    public override string Name { get { return "Startup delays"; } }
+    public override string Group { get { return "Starts with Windows"; } }
+    public override string Touches { get { return "Reads which startup programs slowed the boot"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+
+    static string Field(System.Xml.XmlDocument doc, string name)
+    {
+        foreach (System.Xml.XmlNode n in doc.GetElementsByTagName("Data"))
+            if (n.Attributes != null && n.Attributes["Name"] != null && n.Attributes["Name"].Value == name) return n.InnerText;
+        return null;
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var q = new System.Diagnostics.Eventing.Reader.EventLogQuery("Microsoft-Windows-Diagnostics-Performance/Operational",
+            System.Diagnostics.Eventing.Reader.PathType.LogName, "*[System[(EventID=101)]]") { ReverseDirection = true };
+        try
+        {
+            using (var reader = new System.Diagnostics.Eventing.Reader.EventLogReader(q))
+            {
+                System.Diagnostics.Eventing.Reader.EventRecord e;
+                int read = 0;
+                while ((e = reader.ReadEvent()) != null && read++ < 2000)
+                {
+                    using (e)
+                    {
+                        var doc = new System.Xml.XmlDocument();
+                        doc.LoadXml(e.ToXml());
+                        string name = Field(doc, "Name");
+                        if (string.IsNullOrEmpty(name) || !seen.Add(name)) continue;
+                        string when = e.TimeCreated.HasValue ? e.TimeCreated.Value.ToString("yyyy-MM-dd") : "";
+                        r.Notes.Add(name.Replace("|", "/") + "|" + (Field(doc, "TotalTime") ?? "0") + "|" + (Field(doc, "DegradationTime") ?? "0") + "|" + when);
+                    }
+                }
+            }
+        }
+        catch (System.Diagnostics.Eventing.Reader.EventLogNotFoundException) { }
+        r.Items = r.Notes.Count;
+    }
+}
+
 // One startup entry: name, what it starts and who made it, and an on/off button.
 class StartupRow : Control
 {
@@ -198,6 +248,7 @@ class StartupRow : Control
     public readonly FlatButton Button = new FlatButton();
     public string Message;
     public bool MessageBad;
+    public string Delay;     // from the startup delays, when Windows recorded one
 
     public StartupRow(StartupItem item)
     {
@@ -249,7 +300,7 @@ class StartupRow : Control
             TextRenderer.DrawText(g, Theme.GlyphShield, Theme.Icons, new Rectangle(chip.Right + Theme.S(12) + sc.Width, chip.Top, Theme.S(20), chip.Height), Theme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
 
-        string line = Message ?? ((Item.Publisher != null ? Item.Publisher + "  ·  " : "") + Item.Program + (Item.Source == "StartupFolder" ? "  (Startup folder)" : ""));
+        string line = Message ?? ((Item.Publisher != null ? Item.Publisher + "  \u00B7  " : "") + Item.Program + (Item.Source == "StartupFolder" ? "  (Startup folder)" : "") + (Delay != null ? "  \u00B7  " + Delay : ""));
         TextRenderer.DrawText(g, line, Theme.Small, new Rectangle(x, (int)card.Y + Theme.S(36), right - x, Theme.S(18)), Message != null ? (MessageBad ? Theme.Error : Theme.OkText) : Theme.Muted, flags);
     }
 }
