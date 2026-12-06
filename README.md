@@ -69,6 +69,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Explorer search and address history | Searches typed into File Explorer (`WordWheelQuery`) and paths typed into its address bar (`TypedPaths`). |
 | Program name cache (MUICache) | The list of paths and display names of programs that have run on your account. Windows fills it again as programs run. |
 | Wipe free space | Overwrites the free space of the drives you tick, so files deleted earlier cannot be recovered. It works in a new hidden folder at the root of the drive, keeps 512 MB free throughout, never touches existing files, and removes its own files when it finishes or when you stop it. It is slow (it writes the whole free space once), High risk, off by default, and asks again before it starts. On an SSD, Windows and the drive may keep copies it cannot reach; **Retrim afterwards** (on by default) lets the drive discard the fill. Needs admin. |
+| Recycle Bin | Empties the Recycle Bin on every drive, through Windows. What was in it cannot be restored afterwards, so it is Medium and off by default. |
 
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 
