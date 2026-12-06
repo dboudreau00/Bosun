@@ -68,6 +68,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Run box history | The commands typed into Win+R (`RunMRU`). |
 | Explorer search and address history | Searches typed into File Explorer (`WordWheelQuery`) and paths typed into its address bar (`TypedPaths`). |
 | Program name cache (MUICache) | The list of paths and display names of programs that have run on your account. Windows fills it again as programs run. |
+| Wipe free space | Overwrites the free space of the drives you tick, so files deleted earlier cannot be recovered. It works in a new hidden folder at the root of the drive, keeps 512 MB free throughout, never touches existing files, and removes its own files when it finishes or when you stop it. It is slow (it writes the whole free space once), High risk, off by default, and asks again before it starts. On an SSD, Windows and the drive may keep copies it cannot reach; **Retrim afterwards** (on by default) lets the drive discard the fill. Needs admin. |
 
 **Admin rights.** Bosun itself runs as you. The first time a survey or clean includes a part that needs admin, Windows asks once (UAC), and Bosun starts a second copy of itself with admin rights for the rest of the session. That copy only accepts the names of Bosun's own built-in items over a private channel, never paths or commands, and it closes when Bosun closes. If you say no, the parts that need admin are skipped and the rest still runs.
 
