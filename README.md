@@ -126,6 +126,8 @@ Hull is about the disks. **Drives** shows one bar per drive with its free space,
 
 **Big folders** finds what takes space. **Scan...** picks your profile or a drive and adds up every folder in the background (links are not followed, and **Stop** ends it). The 20 largest folders inside are listed with a bar against the total; click one to look inside it, **Up** to go back, and **Open** to show it in Explorer. It reads only; nothing is moved or deleted.
 
+**System files** shows the size of Windows' own big files at each drive root: `pagefile.sys` (virtual memory), `hiberfil.sys` (hibernation; **Hibernation settings** goes to the switch in Rigging that removes it) and `swapfile.sys`.
+
 ### Logbook
 
 The **Logbook** link under the tiles on Home (or `Bosun.exe logbook`) opens an optional record of what Bosun did. It is off by default. When on, each action adds one line to `%LOCALAPPDATA%\Bosun\logbook.txt`, for example `2026-12-05T21:14:03Z hygiene.temp-files ok 812 items 1.7 GB in-use 14`. It holds counts and sizes only: never file names, window titles or registry values. **Clear** deletes the file.
