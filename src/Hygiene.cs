@@ -97,6 +97,7 @@ static class Cleaners
         new SearchHistoryCleaner(),
         new MuiCacheCleaner(),
         new ShredCleaner(),
+        new RecycleBinCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -998,6 +999,53 @@ class ConfirmDialog : Form
     }
 
     protected override void OnShown(EventArgs e) { base.OnShown(e); ActiveControl = null; }
+}
+
+// Shared: whether any of the named programs is running (caches are skipped while their program runs).
+static class Procs
+{
+    public static string Running(params string[] names)
+    {
+        foreach (string n in names)
+        {
+            try
+            {
+                System.Diagnostics.Process[] p = System.Diagnostics.Process.GetProcessesByName(n);
+                bool any = p.Length > 0;
+                foreach (System.Diagnostics.Process x in p) x.Dispose();
+                if (any) return n;
+            }
+            catch { }
+        }
+        return null;
+    }
+}
+
+class RecycleBinCleaner : Cleaner
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct QueryInfo { public int cbSize; public long Size; public long Items; }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string root, ref QueryInfo info);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHEmptyRecycleBin(IntPtr hwnd, string root, uint flags);
+
+    public override string Id { get { return "hygiene.recycle-bin"; } }
+    public override string Name { get { return "Recycle Bin"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Everything in the Recycle Bin, on every drive"; } }
+    public override string Warning { get { return "Files in the Recycle Bin cannot be restored afterwards."; } }
+    public override Risk Risk { get { return Risk.Medium; } }
+    public override string[] Details { get { return new[] { "The Recycle Bin of each drive, emptied through Windows (no prompt, no sound)." }; } }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        var q = new QueryInfo { cbSize = Marshal.SizeOf(typeof(QueryInfo)) };
+        if (SHQueryRecycleBin(null, ref q) != 0) { r.Note("The Recycle Bin could not be read."); return; }
+        if (ctx.Survey || q.Items == 0) { r.Items = q.Items; r.Bytes = q.Size; return; }
+        int hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x1 | 0x2 | 0x4);   // no confirmation, no progress, no sound
+        if (hr == 0) { r.Items = q.Items; r.Bytes = q.Size; }
+        else r.Error = "Windows could not empty the Recycle Bin (0x" + hr.ToString("X8") + ").";
+    }
 }
 
 // Runs one cleaner: the parts that need no admin here, the admin part in the elevated helper
