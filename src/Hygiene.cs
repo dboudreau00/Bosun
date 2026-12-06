@@ -104,6 +104,7 @@ static class Cleaners
         new ShaderCacheCleaner(),
         new BrowserCacheCleaner(),
         new AppCacheCleaner(),
+        new DeliveryOptimizationCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1309,6 +1310,45 @@ class AppCacheCleaner : Cleaner
                 if (Directory.Exists(d)) FileClean.ClearContents(d, ctx, r, null);
             }
         }
+    }
+}
+
+class DeliveryOptimizationCleaner : Cleaner
+{
+    static string Cache
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache"); }
+    }
+
+    public override string Id { get { return "hygiene.delivery-opt"; } }
+    public override string Name { get { return "Delivery Optimization cache"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Pieces of Windows and Store updates kept to share with other PCs"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override AdminNeed Admin { get { return AdminNeed.All; } }
+    public override string[] Details
+    {
+        get { return new[] { "Cleared with Windows' own Delete-DeliveryOptimizationCache.", @"%WINDIR%\ServiceProfiles\NetworkService\...\DeliveryOptimization\Cache" }; }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.Admin) { r.NeedsAdmin = true; return; }
+        if (ctx.Survey)
+        {
+            if (Directory.Exists(Cache)) FileClean.ClearContents(Cache, ctx, r, null);
+            return;
+        }
+        var before = new CleanResult();
+        var count = new CleanContext { Survey = true, Admin = true, User = false };
+        if (Directory.Exists(Cache)) FileClean.ClearContents(Cache, count, before, null);
+        string o;
+        int code = Tool.Run(@"WindowsPowerShell\v1.0\powershell.exe", "-NoProfile -NonInteractive -Command Delete-DeliveryOptimizationCache -Force", 600000, out o);
+        if (code != 0) { r.Error = "Windows could not clear the cache."; return; }
+        var after = new CleanResult();
+        if (Directory.Exists(Cache)) FileClean.ClearContents(Cache, count, after, null);
+        r.Items = Math.Max(0, before.Items - after.Items);
+        r.Bytes = Math.Max(0, before.Bytes - after.Bytes);
     }
 }
 

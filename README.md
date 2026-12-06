@@ -76,6 +76,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | Graphics shader caches | Compiled shaders kept by DirectX (`D3DSCache`) and the NVIDIA, AMD and Intel drivers under `%LOCALAPPDATA%`. They rebuild themselves; games may stutter once while they do. |
 | Browser caches | Only the `Cache`, `Code Cache` and `GPUCache` folders of each Edge, Chrome, Brave and Vivaldi profile, and Firefox's `cache2`. Never cookies, history, saved passwords or open tabs, so you stay signed in. A browser that is open is skipped; close it to clean it. |
 | App caches | The `Cache`, `Code Cache` and `GPUCache` folders of Discord, VS Code, Teams (classic) and Slack. Sign-ins and settings stay. An app that is open is skipped. |
+| Delivery Optimization cache | Pieces of Windows and Microsoft Store updates kept to share with other PCs, cleared with Windows' own `Delete-DeliveryOptimizationCache`. Needs admin. |
 
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 
