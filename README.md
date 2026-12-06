@@ -78,6 +78,7 @@ Each row has a risk tag (Low, Medium or High) and a shield when part of it needs
 | App caches | The `Cache`, `Code Cache` and `GPUCache` folders of Discord, VS Code, Teams (classic) and Slack. Sign-ins and settings stay. An app that is open is skipped. |
 | Delivery Optimization cache | Pieces of Windows and Microsoft Store updates kept to share with other PCs, cleared with Windows' own `Delete-DeliveryOptimizationCache`. Needs admin. |
 | Windows Update downloads | Update files already downloaded to `%WINDIR%\SoftwareDistribution\Download`. Windows Update and BITS are stopped while it runs and started again afterwards; it is skipped while an update is installing. An update that was waiting downloads again, so it is Medium and off by default. Needs admin. |
+| Old Windows components | Superseded component versions kept after updates, removed with `DISM /StartComponentCleanup`. The survey runs DISM's own analysis. It is slow, and installed updates cannot be uninstalled afterwards, so it is Medium and off by default. Needs admin. |
 
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 
