@@ -102,6 +102,7 @@ static class Cleaners
         new CrashDumpsCleaner(),
         new ErrorReportsCleaner(),
         new ShaderCacheCleaner(),
+        new BrowserCacheCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -1184,6 +1185,78 @@ class ShaderCacheCleaner : Cleaner
             if (Directory.Exists(d)) FileClean.ClearContents(d, ctx, r, null);
         }
         if (r.Skipped > 0) r.Note(Format.Count(r.Skipped, "file is", "files are") + " in use by a running game or app and will be left.");
+    }
+}
+
+class BrowserCacheCleaner : Cleaner
+{
+    // Chromium browsers: (name, process, User Data folder under %LOCALAPPDATA%).
+    static readonly string[][] Chromium =
+    {
+        new[] { "Edge", "msedge", @"Microsoft\Edge\User Data" },
+        new[] { "Chrome", "chrome", @"Google\Chrome\User Data" },
+        new[] { "Brave", "brave", @"BraveSoftware\Brave-Browser\User Data" },
+        new[] { "Vivaldi", "vivaldi", @"Vivaldi\User Data" },
+    };
+    static readonly string[] CacheDirs = { "Cache", "Code Cache", "GPUCache" };
+
+    public override string Id { get { return "hygiene.browser-cache"; } }
+    public override string Name { get { return "Browser caches"; } }
+    public override string Group { get { return "Files and caches"; } }
+    public override string Touches { get { return "Cached web pages and images in Edge, Chrome, Brave, Vivaldi and Firefox"; } }
+    public override Risk Risk { get { return Risk.Low; } }
+    public override string[] Details
+    {
+        get
+        {
+            return new[]
+            {
+                "Only the Cache, Code Cache and GPUCache folders of each browser profile, and Firefox's cache2.",
+                "Never cookies, history, saved passwords or open tabs: you stay signed in.",
+                "A browser that is open is skipped; close it first to clean it.",
+            };
+        }
+    }
+
+    public override void Run(CleanContext ctx, CleanResult r)
+    {
+        if (!ctx.User) return;
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        foreach (string[] b in Chromium)
+        {
+            string data = Path.Combine(local, b[2]);
+            if (!Directory.Exists(data)) continue;
+            if (!ctx.Survey && Procs.Running(b[1]) != null) { r.Note(b[0] + " is open, so it was skipped. Close it to clean it."); continue; }
+            if (ctx.Survey && Procs.Running(b[1]) != null) r.Note(b[0] + " is open and will be skipped unless you close it.");
+            string[] profiles;
+            try { profiles = Directory.GetDirectories(data); } catch { continue; }
+            foreach (string p in profiles)
+            {
+                string name = Path.GetFileName(p);
+                if (name != "Default" && !name.StartsWith("Profile ") && name != "Guest Profile") continue;
+                foreach (string c in CacheDirs)
+                {
+                    string d = Path.Combine(p, c);
+                    if (Directory.Exists(d)) FileClean.ClearContents(d, ctx, r, null);
+                }
+            }
+        }
+        string ff = Path.Combine(local, @"Mozilla\Firefox\Profiles");
+        if (Directory.Exists(ff))
+        {
+            bool open = Procs.Running("firefox") != null;
+            if (open) r.Note(ctx.Survey ? "Firefox is open and will be skipped unless you close it." : "Firefox is open, so it was skipped. Close it to clean it.");
+            if (!open || ctx.Survey)
+            {
+                string[] profiles;
+                try { profiles = Directory.GetDirectories(ff); } catch { profiles = new string[0]; }
+                foreach (string p in profiles)
+                {
+                    string d = Path.Combine(p, "cache2");
+                    if (Directory.Exists(d)) FileClean.ClearContents(d, ctx, r, null);
+                }
+            }
+        }
     }
 }
 
