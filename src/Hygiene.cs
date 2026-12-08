@@ -133,6 +133,7 @@ static class Cleaners
         new ShaderCacheCleaner(),
         new BrowserCacheCleaner(),
         new AppCacheCleaner(),
+        new ClaudeCodeCleaner(),
         new DeliveryOptimizationCleaner(),
         new UpdateCacheCleaner(),
         new ComponentStoreCleaner(),
