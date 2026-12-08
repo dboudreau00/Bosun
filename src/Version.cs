@@ -2,8 +2,8 @@
 
 using System.Reflection;
 
-[assembly: AssemblyVersion("0.0.52.0")]
-[assembly: AssemblyFileVersion("0.0.52.0")]
+[assembly: AssemblyVersion(BosunVersion.Text + ".0")]
+[assembly: AssemblyFileVersion(BosunVersion.Text + ".0")]
 
 static class BosunVersion
 {
