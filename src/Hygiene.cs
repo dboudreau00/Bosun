@@ -140,6 +140,7 @@ static class Cleaners
         new UserAssistCleaner(),
         new RecentDocsCleaner(),
         new ActivityHistoryCleaner(),
+        new EventLogsCleaner(),
     };
 
     public static Cleaner Find(string id)
@@ -2258,13 +2259,14 @@ class HygienePage : DeckPage
         foreach (CleanRow r in rows)
         {
             if (!r.Checked || r.C.Risk != Risk.High) continue;
-            string amount = r.Result != null && r.Result.Bytes > 0 ? " It will write about " + Format.Bytes(r.Result.Bytes) + "." : "";
+            string amount = r.C is ShredCleaner && r.Result != null && r.Result.Bytes > 0 ? " It will write about " + Format.Bytes(r.Result.Bytes) + "." : "";
             lines.Add(r.C.Name + ": " + r.C.Touches.ToLowerInvariant() + "." + amount);
             if (r.Result != null) foreach (string n in r.Result.Notes) lines.Add(n);
         }
         if (lines.Count == 0) return true;
-        lines.Add("You can stop it at any time; its own files are removed straight away.");
-        return ConfirmDialog.Ask(Host, "Start the deep clean?", lines.ToArray(), "Start");
+        if (rows.Exists(x => x.Checked && x.C is ShredCleaner)) lines.Add("You can stop the wipe at any time; its own files are removed straight away.");
+        lines.Add("This cannot be undone.");
+        return ConfirmDialog.Ask(Host, "Start the High risk items?", lines.ToArray(), "Start");
     }
 
     void Stop()
