@@ -2019,6 +2019,7 @@ class HygienePage : DeckPage
     readonly ProgressStrip progress = new ProgressStrip();
     readonly FlatButton foldersButton = new FlatButton();
     readonly FlatButton selectAll = new FlatButton(), selectNone = new FlatButton();
+    readonly FlatButton plansButton = new FlatButton();
     readonly Panel scroll = new Panel();
     readonly Panel footer = new Panel();
     readonly Label summary = new Label();
@@ -2075,6 +2076,12 @@ class HygienePage : DeckPage
         selectAll.Click += delegate { SelectAll(true); };
         selectNone.Click += delegate { SelectAll(false); };
         host.Tips.SetToolTip(selectAll, "Tick every item (Ctrl+A)");
+        plansButton.Outline = true;
+        plansButton.Font = Theme.Small;
+        plansButton.Text = "Plans";
+        plansButton.Size = new Size(Theme.S(72), Theme.S(30));
+        plansButton.Click += delegate { PlansMenu(); };
+        host.Tips.SetToolTip(plansButton, "Save what is ticked as a plan, or load one. Bosun.exe --execute1 runs Plan 1.");
         host.Tips.SetToolTip(selectNone, "Untick every item (Ctrl+Shift+A)");
 
         footer.Dock = DockStyle.Bottom;
@@ -2110,7 +2117,78 @@ class HygienePage : DeckPage
 
     public override IButtonControl Accept { get { return null; } }
     public override void FocusFirst() { if (rows.Count > 0) rows[0].Focus(); }
-    public override Control[] HeaderControls { get { return new Control[] { selectAll, selectNone, foldersButton }; } }
+    public override Control[] HeaderControls { get { return new Control[] { plansButton, selectAll, selectNone, foldersButton }; } }
+
+    void PlansMenu()
+    {
+        bool idle = worker == null;
+        List<Plan> saved = Plans.All();
+        ContextMenuStrip menu = Menus.New();
+        foreach (Plan p in saved)
+        {
+            Plan plan = p;
+            Menus.Add(menu, "Load " + p.Title + "  (" + Format.Count(p.Count, "item", "items") + ")", idle, () => LoadPlan(plan));
+        }
+        if (saved.Count == 0) Menus.Add(menu, "No plans saved yet", false, () => { });
+        menu.Items.Add(new ToolStripSeparator());
+        var save = new ToolStripMenuItem("Save the ticked items as") { Enabled = idle };
+        for (int n = 1; n <= Plans.Max; n++)
+        {
+            int number = n;
+            Plan old = Plans.Load(n);
+            save.DropDownItems.Add(old != null ? old.Title + " (replace)" : "Plan " + n, null, delegate { SavePlan(number, old); });
+        }
+        save.DropDown.Renderer = new ThemedRenderer();
+        menu.Items.Add(save);
+        if (saved.Count > 0)
+        {
+            var copy = new ToolStripMenuItem("Copy the command line for");
+            var del = new ToolStripMenuItem("Delete") { Enabled = idle };
+            foreach (Plan p in saved)
+            {
+                Plan plan = p;
+                copy.DropDownItems.Add(p.Title + "   --execute" + p.Number, null, delegate
+                {
+                    Menus.Copy(Plans.CommandLine(plan.Number));
+                    summary.Text = "Copied the command line for " + plan.Title + ".";
+                });
+                del.DropDownItems.Add(p.Title, null, delegate { Plans.Delete(plan.Number); summary.Text = "Deleted " + plan.Title + "."; });
+            }
+            copy.DropDown.Renderer = new ThemedRenderer();
+            del.DropDown.Renderer = new ThemedRenderer();
+            menu.Items.Add(copy);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(del);
+        }
+        Menus.Show(menu, plansButton, new Point(0, plansButton.Height));
+    }
+
+    void SavePlan(int n, Plan old)
+    {
+        string arg = Plans.Ticked();
+        if (arg == null) { summary.Text = "Nothing is ticked. Tick what the plan should clean first."; return; }
+        string name = AskText.Ask(Host, "Save plan " + n, "A name for this plan, e.g. Weekly tidy. Bosun.exe --execute" + n + " runs it.",
+            old != null ? old.Name : "Plan " + n);
+        if (name == null) return;
+        name = name.Trim();
+        var p = new Plan { Number = n, Name = name.Length > 0 ? name : "Plan " + n, Arg = arg, Anchor = anchor.Checked };
+        Plans.Save(p);
+        summary.Text = "Saved " + p.Title + ": " + Format.Count(p.Count, "item", "items") + ". Bosun.exe --execute" + n + " runs it.";
+    }
+
+    void LoadPlan(Plan p)
+    {
+        if (worker != null) return;
+        Dictionary<string, bool> opts;
+        List<Cleaner> items = p.Items(out opts);
+        if (items == null) return;
+        foreach (KeyValuePair<string, bool> kv in opts) Settings.Set("Opt." + kv.Key, kv.Value ? "1" : "0");
+        foreach (CleanRow r in rows) { r.SetChecked(items.Contains(r.C)); r.Invalidate(); }
+        anchor.Checked = p.Anchor;
+        anchorSetByUser = true;
+        UpdateButtons();
+        summary.Text = "Loaded " + p.Title + ". Survey to see what it would clean.";
+    }
 
     public override bool HandleKey(KeyEventArgs e)
     {
