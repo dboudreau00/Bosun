@@ -405,7 +405,11 @@ static class Program
     {
         // The elevated helper: no window, serves admin jobs to the Bosun that started it.
         if (args.Length == 2 && args[0] == "--elevated") return Helper.Serve(args[1]);
-        if (args.Length == 2 && args[0] == "--survey") return Runner.SurveyCli(args[1]);
+        if (args.Length == 2 && args[0] == "--survey") { Cli.Attach(); return Runner.SurveyCli(args[1]); }
+        // A saved plan: Bosun.exe --execute1 [--dry-run], and the list of plans.
+        int planNumber; bool dryRun;
+        if (Plans.ParseExecute(args, out planNumber, out dryRun)) { Cli.Attach(); return Plans.Execute(planNumber, dryRun); }
+        if (args.Length == 1 && args[0] == "--plans") { Cli.Attach(); return Plans.List(); }
 
         // Per-monitor DPI awareness so window and monitor coordinates are real pixels.
         try { if (!Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) Native.SetProcessDPIAware(); }

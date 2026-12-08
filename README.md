@@ -109,6 +109,16 @@ Bosun never follows a link out of the folder it is cleaning. Each file is opened
 
 `Bosun.exe --survey hygiene.temp-files,hygiene.clear-prefetch` prints a survey of the named items without opening the window. It never cleans.
 
+**Plans.** A plan is a saved selection: the ticked items, their options, and whether to make a restore point first. Tick what you want, then **Plans**, **Save the ticked items as**, and pick Plan 1 to 9; **Load** ticks a plan's items again. Each plan runs from the command line without opening the window:
+
+```
+Bosun.exe --execute1             clean with Plan 1
+Bosun.exe --execute2 --dry-run   count only, change nothing
+Bosun.exe --plans                list the saved plans
+```
+
+A plan run from the command line does not stop for a survey, so survey it in the window first, or with `--dry-run`. Parts that need admin ask once (UAC) unless the console is already elevated. Every item it cleans is written to the Logbook. The exit code is 0 when everything ran, 1 when an item failed and 2 when the plan is not saved. Bosun is a windowed program, so in `cmd` use `start /wait Bosun.exe --execute1` when a script needs to wait for it.
+
 ### Rigging
 
 Rigging holds Windows settings and background parts. **Stop recording** lists the settings that keep a record of what you do. Each one shows whether it is recording and has one button. Stopping asks first, and Bosun keeps the values from before (in `HKCU\Software\Bosun\Undo`), so **Turn back on** puts back exactly what was there. Changing these needs admin.
