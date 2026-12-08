@@ -259,6 +259,28 @@ class StartupRow : Control
         Controls.Add(Button);
         Height = Theme.S(70);
         Sync();
+        MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) RowMenu(e.Location); };
+    }
+
+    void RowMenu(Point at)
+    {
+        ContextMenuStrip menu = Menus.New();
+        Menus.Add(menu, Button.Text, Button.Enabled && Button.Visible, () => Button.PerformClick());
+        string target = Target();
+        Menus.Add(menu, "Open file location", target != null, () => Menus.Reveal(target));
+        Menus.Add(menu, "Copy command", !string.IsNullOrEmpty(Item.Command), () => Menus.Copy(Item.Command));
+        Menus.Show(menu, this, at);
+    }
+
+    // The file the entry starts (or its shortcut), when it can be found.
+    string Target()
+    {
+        string cmd = Environment.ExpandEnvironmentVariables(Item.Command ?? "").Trim();
+        string path;
+        if (Item.Source == "StartupFolder") path = cmd;
+        else if (cmd.StartsWith("\"")) { int q = cmd.IndexOf('"', 1); path = q > 1 ? cmd.Substring(1, q - 1) : null; }
+        else { int exe = cmd.IndexOf(".exe", StringComparison.OrdinalIgnoreCase); path = exe > 0 ? cmd.Substring(0, exe + 4) : cmd.Split(' ')[0]; }
+        return path != null && path.IndexOf('"') < 0 && File.Exists(path) ? path : null;
     }
 
     public void Sync()

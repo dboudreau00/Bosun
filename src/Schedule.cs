@@ -735,6 +735,17 @@ class ScheduleRow : Control
         RunNow.Text = "Run now"; RunNow.Width = Theme.S(76);
         Remove.Text = "Delete"; Remove.Width = Theme.S(64);
         Refresh2();
+        MouseUp += (sender, e) =>
+        {
+            if (e.Button != MouseButtons.Right) return;
+            ContextMenuStrip menu = Menus.New();
+            Menus.Add(menu, "Edit...", Edit.Enabled, () => Edit.PerformClick());
+            Menus.Add(menu, "Run now", RunNow.Enabled, () => RunNow.PerformClick());
+            Menus.Add(menu, "Copy steps", true, () => Menus.Copy(S.Name + ": " + Schedules.WhenText(S) + ". " + Schedules.StepsText(S)));
+            menu.Items.Add(new ToolStripSeparator());
+            Menus.Add(menu, "Delete", Remove.Enabled, () => Remove.PerformClick());
+            Menus.Show(menu, this, e.Location);
+        };
     }
 
     public void Refresh2()

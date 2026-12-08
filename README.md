@@ -61,7 +61,7 @@ The button at the top right picks the colours: the Windows setting (the default)
 
 Hygiene clears the temporary files and usage records Windows piles up. It always works in two steps:
 
-1. Tick what to clean, then click **Survey**. Nothing is changed: each row shows how much it would remove.
+1. Tick what to clean (**Select all** and **Deselect all** are at the top), then click **Survey**. Nothing is changed: each row shows how much it would remove. To check one item without changing what is ticked, right-click it and choose **Survey only this**.
 2. Click **Clean**. It is only enabled after a survey of the same selection, so you always see the numbers first.
 
 ![Hygiene after a survey](docs/screenshots/06-hygiene.png)
@@ -83,7 +83,7 @@ While a clean runs, Bosun stays on the Hygiene page: Back, Esc and the shortcuts
 | Run box history | The commands typed into Win+R (`RunMRU`). |
 | Explorer search and address history | Searches typed into File Explorer (`WordWheelQuery`) and paths typed into its address bar (`TypedPaths`). |
 | Program name cache (MUICache) | The list of paths and display names of programs that have run on your account. Windows fills it again as programs run. |
-| Deep scan | Searches your profile, or the folders listed under **Folders...**, for leftovers that tools make again on their own. Each kind is its own option: project `node_modules` folders (only next to a `package.json`), Python virtual environments (only a folder that holds nothing but the venv), `__pycache__`, Angular's `.angular` cache, Vim swap files (left alone while Vim runs), `Thumbs.db`, `.DS_Store` and Office temp files, and backup copies (`*.bak`, `name.ext~`). It never goes inside AppData, a profile's dot-folders, `.git`, Windows, Program Files, links or Never touch folders, nor inside a dependency folder it leaves. Folders synced by OneDrive and the like are searched only when the last option is ticked or when you add one to the list yourself: a deletion there also reaches the cloud copy, and files kept only in the cloud are never touched. The arrow shows what the survey found, by kind and biggest folders first. Medium and off by default. |
+| Deep scan | Searches your profile, or the folders listed under **Folders...**, for leftovers that tools make again on their own. Each kind is its own option: project `node_modules` folders (only next to a `package.json`), Python virtual environments (only a folder that holds nothing but the venv), `__pycache__`, Angular's `.angular` cache, Vim swap files (left alone while Vim runs), `Thumbs.db`, `.DS_Store` and Office temp files, and backup copies (`*.bak`, `name.ext~`). It never goes inside AppData, a profile's dot-folders, `.git`, Windows, Program Files, links or Never touch folders, nor inside a dependency folder it leaves. Folders synced by OneDrive and the like are searched only when the last option is ticked or when you add one to the list yourself: a deletion there also reaches the cloud copy, and files kept only in the cloud are never touched. The arrow shows what the survey found, by kind and biggest folders first; right-click and **Found items...** lists all of it, opens any of it in Explorer, and adds what you pick to **Never touch**. Medium and off by default. |
 | Wipe free space | Overwrites the free space of the drives you tick, so files deleted earlier cannot be recovered. It works in a new hidden folder at the root of the drive, keeps 512 MB free throughout, never touches existing files, and removes its own files when it finishes or when you stop it. It is slow (it writes the whole free space once), High risk, off by default, and asks again before it starts. On an SSD, Windows and the drive may keep copies it cannot reach; **Retrim afterwards** (on by default) lets the drive discard the fill. Needs admin. |
 | Recycle Bin | Empties the Recycle Bin on every drive, through Windows. What was in it cannot be restored afterwards, so it is Medium and off by default. |
 | Thumbnail and icon cache | The `thumbcache_*.db` and `iconcache_*.db` files Explorer keeps for picture previews and icons. Explorer holds most of them open, so those are left and counted; they go after you sign out and run it again. |
@@ -187,8 +187,13 @@ The **Logbook** link under the tiles on Home (or `Bosun.exe logbook`) opens an o
 | Down | From the search box, go to the list |
 | Left / Right | On the monitor map, pick the next monitor |
 | F5 | Refresh the list |
+| Ctrl+A / Ctrl+Shift+A | In Hygiene, select all / deselect all |
+| Space | In Hygiene, tick or untick the focused item |
+| Menu key or Shift+F10 | In Hygiene, the focused item's menu |
 
 The list also refreshes each time you switch back to Bosun.
+
+Right-click works on Hygiene items (select, select only this, survey only this, details, reset its options, copy the result, and for Deep scan the found items), on Startup entries (turn on or off, open file location, copy command) and on schedules (edit, run now, copy steps, delete).
 
 ## What a move does
 
