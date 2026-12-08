@@ -100,7 +100,9 @@ While a clean runs, Bosun stays on the Hygiene page: Back, Esc and the shortcuts
 
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 
-**Admin rights.** Bosun itself runs as you. The first time a survey or clean includes a part that needs admin, Windows asks once (UAC), and Bosun starts a second copy of itself with admin rights for the rest of the session. That copy only accepts the names of Bosun's own built-in items over a private channel, never paths or commands, and it closes when Bosun closes. If you say no, the parts that need admin are skipped and the rest still runs.
+**Never touch.** **Folders...** at the top of the page lists folders Hygiene must leave alone. Nothing inside them is counted or deleted by any item, including scheduled cleans, and a folder reached through a link or a short name is recognised as the same folder. Changing the list asks for a new survey before **Clean** is enabled again.
+
+**Admin rights.** Bosun itself runs as you. The first time a survey or clean includes a part that needs admin, Windows asks once (UAC), and Bosun starts a second copy of itself with admin rights for the rest of the session. That copy only accepts the names of Bosun's own built-in items over a private channel, never commands or paths to clean (the only paths it is given are your Never touch folders, which can only make it leave more alone), and it closes when Bosun closes. If you say no, the parts that need admin are skipped and the rest still runs.
 
 `Bosun.exe --survey hygiene.temp-files,hygiene.clear-prefetch` prints a survey of the named items without opening the window. It never cleans.
 
