@@ -1729,6 +1729,21 @@ class CleanRow : Control
         if (Resized != null) Resized(this, EventArgs.Empty);
     }
 
+    public void SetChecked(bool on)
+    {
+        if (Checked == on) return;
+        Checked = on;
+        Settings.Set("Sel." + C.Id, on ? "1" : "0");
+        AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+        Invalidate();
+    }
+
+    public void ResetOptions()
+    {
+        foreach (CleanOption o in C.Options) Settings.Set("Opt." + o.Key, o.Default ? "1" : "0");
+        Invalidate();
+    }
+
     void Toggle()
     {
         Checked = !Checked;
@@ -2003,6 +2018,7 @@ class HygienePage : DeckPage
 {
     readonly ProgressStrip progress = new ProgressStrip();
     readonly FlatButton foldersButton = new FlatButton();
+    readonly FlatButton selectAll = new FlatButton(), selectNone = new FlatButton();
     readonly Panel scroll = new Panel();
     readonly Panel footer = new Panel();
     readonly Label summary = new Label();
@@ -2037,6 +2053,7 @@ class HygienePage : DeckPage
             row.Changed += delegate { LayoutRows(); UpdateButtons(); };
             row.Resized += delegate { LayoutRows(); };
             row.KeyDown += RowKeys;
+            row.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) RowMenu((CleanRow)s, e.Location); };
             rows.Add(row);
             scroll.Controls.Add(row);
         }
@@ -2046,7 +2063,19 @@ class HygienePage : DeckPage
         foldersButton.Font = Theme.Small;
         foldersButton.Size = new Size(Theme.S(84), Theme.S(30));
         foldersButton.Click += delegate { EditFolders(); };
-        host.Tips.SetToolTip(foldersButton, "Folders that Hygiene never touches");
+        host.Tips.SetToolTip(foldersButton, "Where Deep scan looks, and folders Hygiene never touches");
+        foreach (FlatButton b in new[] { selectAll, selectNone })
+        {
+            b.Outline = true;
+            b.Font = Theme.Small;
+            b.Size = new Size(Theme.S(96), Theme.S(30));
+        }
+        selectAll.Text = "Select all";
+        selectNone.Text = "Deselect all";
+        selectAll.Click += delegate { SelectAll(true); };
+        selectNone.Click += delegate { SelectAll(false); };
+        host.Tips.SetToolTip(selectAll, "Tick every item (Ctrl+A)");
+        host.Tips.SetToolTip(selectNone, "Untick every item (Ctrl+Shift+A)");
 
         footer.Dock = DockStyle.Bottom;
         footer.Height = Theme.S(92);
@@ -2081,7 +2110,80 @@ class HygienePage : DeckPage
 
     public override IButtonControl Accept { get { return null; } }
     public override void FocusFirst() { if (rows.Count > 0) rows[0].Focus(); }
-    public override Control[] HeaderControls { get { return new Control[] { foldersButton }; } }
+    public override Control[] HeaderControls { get { return new Control[] { selectAll, selectNone, foldersButton }; } }
+
+    public override bool HandleKey(KeyEventArgs e)
+    {
+        if (e.Control && !e.Alt && e.KeyCode == Keys.A && !(Host.ActiveControl is TextBoxBase))
+        {
+            SelectAll(!e.Shift);
+            e.SuppressKeyPress = true;
+            return true;
+        }
+        return base.HandleKey(e);
+    }
+
+    void SelectAll(bool on)
+    {
+        if (worker != null) return;
+        foreach (CleanRow r in rows) r.SetChecked(on);
+        UpdateButtons();
+    }
+
+    void RowMenu(CleanRow row, Point at)
+    {
+        bool idle = worker == null;
+        var menu = new ContextMenuStrip { Renderer = new ThemedRenderer(), Font = Theme.Ui, ShowImageMargin = false };
+        Func<string, bool, Action, ToolStripItem> add = (text, enabled, act) =>
+        {
+            ToolStripItem i = menu.Items.Add(text, null, delegate { act(); });
+            i.Enabled = enabled;
+            return i;
+        };
+        add(row.Checked ? "Deselect" : "Select", idle, () => { row.SetChecked(!row.Checked); UpdateButtons(); });
+        add("Select only this", idle, () => { foreach (CleanRow r in rows) r.SetChecked(r == row); UpdateButtons(); });
+        add("Select all", idle, () => SelectAll(true));
+        add("Deselect all", idle, () => SelectAll(false));
+        menu.Items.Add(new ToolStripSeparator());
+        add("Survey only this", idle, () => Start(true, new List<CleanRow> { row }));
+        add(row.Expanded ? "Hide details" : "Show details", true, () => row.SetExpanded(!row.Expanded));
+        if (row.C.Options.Length > 0) add("Reset its options", idle, () => { row.ResetOptions(); UpdateButtons(); });
+        add("Copy result", row.Result != null, () => CopyResult(row));
+        if (row.C is DeepScanCleaner)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            add("Found items...", idle && DeepScanCleaner.LastFound.Count > 0, ShowFound);
+        }
+        menu.Items.Add(new ToolStripSeparator());
+        add("Folders...", idle, EditFolders);
+        menu.Closed += delegate { Post(() => menu.Dispose()); };
+        menu.Show(row, at);
+    }
+
+    void CopyResult(CleanRow row)
+    {
+        if (row.Result == null) return;
+        CleanResult r = row.Result;
+        var sb = new StringBuilder();
+        sb.Append(row.C.Name).Append(": ");
+        if (r.Error != null) sb.Append("failed, ").Append(r.Error);
+        else sb.Append(row.ResultIsClean ? "cleaned " : "would clean ").Append(Format.Count(r.Items, "item", "items"))
+               .Append(r.Bytes > 0 ? ", " + Format.Bytes(r.Bytes) : "").Append(r.Skipped > 0 ? ", " + r.Skipped.ToString("N0") + " in use" : "");
+        sb.AppendLine();
+        foreach (string n in r.Notes) sb.Append("  ").AppendLine(n);
+        try { Clipboard.SetText(sb.ToString()); } catch (System.Runtime.InteropServices.ExternalException) { }
+    }
+
+    void ShowFound()
+    {
+        using (var d = new FoundDialog(DeepScanCleaner.LastFound))
+        {
+            d.ShowDialog(Host);
+            if (!d.KeptAny) return;
+        }
+        surveyedFor = null;     // Never touch changed: survey again before a clean
+        UpdateButtons();
+    }
 
     void EditFolders()
     {
@@ -2146,12 +2248,13 @@ class HygienePage : DeckPage
         summary.SetBounds(Theme.S(20), anchor.Bottom + Theme.S(2), Math.Max(10, survey.Left - Theme.S(40)), footer.Height - anchor.Bottom - Theme.S(14));
     }
 
-    string Selection()
+    string Selection() { return SelectionOf(rows.FindAll(r => r.Checked)); }
+
+    static string SelectionOf(List<CleanRow> chosenRows)
     {
         var sb = new StringBuilder();
-        foreach (CleanRow r in rows)
+        foreach (CleanRow r in chosenRows)
         {
-            if (!r.Checked) continue;
             sb.Append(r.C.Id);
             foreach (CleanOption o in r.C.Options) sb.Append(o.Key).Append(o.Value ? "1" : "0");
             sb.Append(';');
@@ -2189,19 +2292,22 @@ class HygienePage : DeckPage
         int i = rows.IndexOf((CleanRow)sender);
         if (e.KeyCode == Keys.Down && i + 1 < rows.Count) { rows[i + 1].Focus(); scroll.ScrollControlIntoView(rows[i + 1]); e.Handled = true; }
         if (e.KeyCode == Keys.Up && i > 0) { rows[i - 1].Focus(); scroll.ScrollControlIntoView(rows[i - 1]); e.Handled = true; }
+        if (e.KeyCode == Keys.Apps || (e.KeyCode == Keys.F10 && e.Shift)) { RowMenu(rows[i], new Point(Theme.S(48), Theme.S(36))); e.Handled = true; }
     }
 
     // Runs the selection on a worker thread: a survey (count only) or a clean.
-    void Start(bool surveyOnly)
+    void Start(bool surveyOnly) { Start(surveyOnly, null); }
+
+    // only: run just these rows (a survey of one item from its menu), whatever is ticked.
+    void Start(bool surveyOnly, List<CleanRow> only)
     {
         if (worker != null) return;
-        string sel = Selection();
+        if (only != null && !surveyOnly) return;
+        var chosen = only ?? rows.FindAll(r => r.Checked);
+        string sel = SelectionOf(chosen);
         if (sel.Length == 0) return;
         if (!surveyOnly && sel != surveyedFor) return;   // survey before scrub
         if (!surveyOnly && !ConfirmHighRisk()) return;
-
-        var chosen = new List<CleanRow>();
-        foreach (CleanRow r in rows) if (r.Checked) chosen.Add(r);
         var ctx = new CleanContext { Survey = surveyOnly, User = true };
         ctx.LoadKeep(Folders.NeverTouch());
         foreach (CleanRow r in chosen) foreach (CleanOption o in r.C.Options) ctx.Options[o.Key] = o.Value;
@@ -2316,7 +2422,7 @@ class HygienePage : DeckPage
         summary.Text = text;
         clean.Text = "Clean";
         survey.Enabled = true;
-        clean.Enabled = surveyOnly && !cancelled;
+        clean.Enabled = surveyOnly && !cancelled && Selection() == surveyedFor;
         LayoutRows();
         if (!surveyOnly) UpdateButtonsKeepText();
     }
