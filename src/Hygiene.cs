@@ -35,6 +35,34 @@ class CleanContext
     public Dictionary<string, string> Values = new Dictionary<string, string>();
     public volatile bool Cancel;
     public Action<string> Progress;
+    // Never touch: nothing inside these folders is counted or deleted. Each is kept as given and as its
+    // real path (short names, links), and compared case-insensitively.
+    public readonly List<string> Keep = new List<string>();
+
+    public void LoadKeep(IEnumerable<string> folders)
+    {
+        foreach (string f in folders)
+        {
+            if (string.IsNullOrWhiteSpace(f)) continue;
+            string p = f.Trim().TrimEnd('\\');
+            if (p.Length == 0) continue;
+            if (!Keep.Contains(p)) Keep.Add(p);
+            try
+            {
+                string real = Directory.Exists(p) ? FileClean.RealPath(p.Length == 2 ? p + "\\" : p, true) : null;
+                if (real != null) { real = real.TrimEnd('\\'); if (!Keep.Contains(real)) Keep.Add(real); }
+            }
+            catch { }
+        }
+    }
+
+    public bool IsKept(string path)
+    {
+        if (Keep.Count == 0 || string.IsNullOrEmpty(path)) return false;
+        foreach (string k in Keep)
+            if (path.Equals(k, StringComparison.OrdinalIgnoreCase) || path.StartsWith(k + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
 
     public bool Option(string key, bool fallback)
     {
@@ -237,6 +265,7 @@ static class FileClean
         string why;
         string root = SafeRoot(path, out why);
         if (root == null) { if (why != null && Directory.Exists(path)) r.Note("Skipped: " + why + "."); return; }
+        if (ctx.IsKept(root) || ctx.IsKept(path.TrimEnd('\\'))) { r.Note(KeptNote); return; }
 
         var dirs = new List<string>();
         var stack = new Stack<string>();
@@ -259,6 +288,7 @@ static class FileClean
                 try { a = e.Attributes; } catch { continue; }
                 bool isLink = (a & FileAttributes.ReparsePoint) != 0;
                 bool isDir = (a & FileAttributes.Directory) != 0;
+                if (ctx.IsKept(e.FullName)) { r.Note(KeptNote); continue; }
                 if (isDir && !isLink) { stack.Push(e.FullName); dirs.Add(e.FullName); continue; }
 
                 if (cutoffUtc.HasValue && Newer(e, cutoffUtc.Value)) continue;
@@ -292,6 +322,7 @@ static class FileClean
         string why;
         string root = SafeRoot(dir, out why);
         if (root == null) { r.Note("Skipped: " + why + "."); return; }
+        if (ctx.IsKept(root) || ctx.IsKept(dir.TrimEnd('\\'))) { r.Note(KeptNote); return; }
         foreach (string pattern in patterns)
         {
             FileInfo[] files;
@@ -301,6 +332,7 @@ static class FileClean
             {
                 ctx.Check();
                 if ((f.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if (ctx.IsKept(f.FullName)) { r.Note(KeptNote); continue; }
                 long size = 0;
                 try { size = f.Length; } catch { }
                 if (ctx.Survey) { r.Items++; r.Bytes += size; continue; }
@@ -317,6 +349,7 @@ static class FileClean
         {
             if (!File.Exists(file)) return;
             if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return;
+            if (ctx.IsKept(file)) { r.Note(KeptNote); return; }
             string dir = RealPath(Path.GetDirectoryName(file), true);
             if (dir == null) return;
             long size = new FileInfo(file).Length;
@@ -326,6 +359,8 @@ static class FileClean
         }
         catch { r.Skipped++; }
     }
+
+    public const string KeptNote = "Items in Never touch folders were left alone.";
 
     static bool Newer(FileSystemInfo e, DateTime cutoff)
     {
@@ -1536,7 +1571,10 @@ static class Runner
             ctx.Check();
             var opts = new Dictionary<string, bool>();
             foreach (CleanOption o in c.Options) opts[o.Key] = ctx.Option(o.Key, o.Default);
-            res.Add(Helper.Run(c.Id, ctx.Survey, opts, ctx.Values, ctx.Progress));
+            var values = new Dictionary<string, string>(ctx.Values);
+            if (ctx.Keep.Count > 0)
+                values["Keep"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", ctx.Keep.ToArray())));
+            res.Add(Helper.Run(c.Id, ctx.Survey, opts, values, ctx.Progress));
             if (ctx.Cancel) throw new OperationCanceledException();
         }
     }
@@ -1550,6 +1588,7 @@ static class Runner
             Cleaner c = Cleaners.Find(id.Trim());
             if (c == null) { Console.WriteLine(id + "\tunknown"); bad++; continue; }
             var ctx = new CleanContext { Survey = true };
+            ctx.LoadKeep(Folders.NeverTouch());
             foreach (CleanOption o in c.Options) ctx.Options[o.Key] = o.Value;
             var r = new CleanResult { Id = c.Id };
             try { RunOne(c, ctx, r); }
@@ -1909,6 +1948,7 @@ class ProgressStrip : Control
 class HygienePage : DeckPage
 {
     readonly ProgressStrip progress = new ProgressStrip();
+    readonly FlatButton foldersButton = new FlatButton();
     readonly Panel scroll = new Panel();
     readonly Panel footer = new Panel();
     readonly Label summary = new Label();
@@ -1947,6 +1987,13 @@ class HygienePage : DeckPage
             scroll.Controls.Add(row);
         }
 
+        foldersButton.Outline = true;
+        foldersButton.Text = "Folders...";
+        foldersButton.Font = Theme.Small;
+        foldersButton.Size = new Size(Theme.S(84), Theme.S(30));
+        foldersButton.Click += delegate { EditFolders(); };
+        host.Tips.SetToolTip(foldersButton, "Folders that Hygiene never touches");
+
         footer.Dock = DockStyle.Bottom;
         footer.Height = Theme.S(92);
         footer.Paint += (s, e) => { using (var p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, 0, 0, footer.Width, 0); };
@@ -1980,6 +2027,19 @@ class HygienePage : DeckPage
 
     public override IButtonControl Accept { get { return null; } }
     public override void FocusFirst() { if (rows.Count > 0) rows[0].Focus(); }
+    public override Control[] HeaderControls { get { return new Control[] { foldersButton }; } }
+
+    void EditFolders()
+    {
+        if (worker != null) return;
+        using (var d = new FoldersDialog())
+        {
+            if (d.ShowDialog(Host) != DialogResult.OK) return;
+            d.Save();
+        }
+        surveyedFor = null;     // what a clean would touch may have changed: survey again first
+        UpdateButtons();
+    }
 
     public override string BusyWith
     {
@@ -2089,6 +2149,7 @@ class HygienePage : DeckPage
         var chosen = new List<CleanRow>();
         foreach (CleanRow r in rows) if (r.Checked) chosen.Add(r);
         var ctx = new CleanContext { Survey = surveyOnly, User = true };
+        ctx.LoadKeep(Folders.NeverTouch());
         foreach (CleanRow r in chosen) foreach (CleanOption o in r.C.Options) ctx.Options[o.Key] = o.Value;
         ctx.Progress = text => Post((Action)(() => { summary.Text = text; }));
         running = ctx;

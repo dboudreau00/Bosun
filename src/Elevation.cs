@@ -216,6 +216,11 @@ static class Helper
                         int eq = parts[i].IndexOf('=');
                         if (eq <= 0) continue;
                         string key = parts[i].Substring(0, eq), val = parts[i].Substring(eq + 1);
+                        if (key == "Keep")
+                        {
+                            try { ctx.LoadKeep(Encoding.UTF8.GetString(Convert.FromBase64String(val)).Split('\n')); } catch { }
+                            continue;
+                        }
                         bool known = false;
                         foreach (CleanOption o in c.Options) if (o.Key == key && (val == "0" || val == "1")) { ctx.Options[key] = val == "1"; known = true; }
                         if (!known && c.Accept(key, val)) ctx.Values[key] = val;

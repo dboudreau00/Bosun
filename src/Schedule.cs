@@ -299,6 +299,7 @@ static class Schedules
                 foreach (Cleaner c in list)
                 {
                     var ctx = new CleanContext { Survey = false, User = true, Admin = Elevation.IsAdmin };
+                    ctx.LoadKeep(Folders.NeverTouch());
                     foreach (KeyValuePair<string, bool> kv in opts) ctx.Options[kv.Key] = kv.Value;
                     var r = new CleanResult { Id = c.Id };
                     try { if (c.Admin != AdminNeed.All || ctx.Admin) c.Run(ctx, r); }
