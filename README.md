@@ -143,6 +143,7 @@ Below that are read-only lists, each filled when you click **Show**:
 | Step | Does |
 | --- | --- |
 | Clean the items ticked in Hygiene | Cleans the items ticked in Hygiene when the step is added, with their options |
+| Clean with Plan 1 (to 9) | A saved plan's items and options as they are when the step is added, after a restore point if the plan makes one |
 | Make a restore point | As in Anchors |
 | Bring all windows to the main display | As Bring all in Display |
 | Wait | 1 to 240 minutes |
@@ -151,6 +152,21 @@ Below that are read-only lists, each filled when you click **Show**:
 | Sleep, Sign out | Right away |
 
 Steps after Shut down, Restart or Sign out never run, and the editor says so. Each schedule shows when it runs next and what its last run did; **Run now** starts it at once.
+
+A schedule that shuts down, restarts, sleeps or signs out runs only if the PC is on at its time. If the PC was off then, the run is skipped, not made up at the next start. Other schedules run as soon as they can after a missed time.
+
+A plan can be scheduled from the command line too (this asks for admin once, like saving a schedule in the window):
+
+```
+Bosun.exe --schedule1 23:00 --shutdown                 every day at 23:00: Plan 1, then shut down
+Bosun.exe --schedule2 02:30 --weekly Sat,Sun           Plan 2 on weekends
+Bosun.exe --schedule1 18:00 --once --restart           today at 18:00 (or tomorrow if that has passed)
+Bosun.exe --schedule1 23:00 --once 2026-12-24 --sleep  on that date
+Bosun.exe --schedules                                  list the schedules
+Bosun.exe --unschedule "Plan 1 shutdown 2300"          delete one
+```
+
+Without `--daily`, `--weekly` or `--once` it runs every day. The schedule is named after the plan, the last step and the time unless `--name` gives it a name. Like the editor's plan step, it keeps a copy of the plan as it is now.
 
 Each schedule is a task in Task Scheduler's `\Bosun` folder that runs with your account's highest rights while you are signed in (a locked PC counts), so saving one needs admin. Bosun writes the task itself: the program is always this `Bosun.exe`, and the steps are stored only in the task, which only an administrator can change. If you move `Bosun.exe`, save its schedules again. The editor's copy is kept in `%LOCALAPPDATA%\Bosun\schedules.json`.
 

@@ -131,6 +131,107 @@ static class Plans
         return failed == 0 ? 0 : 1;
     }
 
+    // The steps a plan becomes in a schedule.
+    public static List<ScheduleStep> Steps(Plan p)
+    {
+        var steps = new List<ScheduleStep>();
+        if (p.Anchor) steps.Add(new ScheduleStep { Kind = "anchor", Arg = "" });
+        steps.Add(new ScheduleStep { Kind = "clean", Arg = p.Arg });
+        return steps;
+    }
+
+    const string ScheduleUsage =
+        "Usage: Bosun.exe --schedule1 23:00 [--daily | --weekly Mon,Fri | --once [2026-12-24]] [--shutdown | --restart | --sleep] [--name \"Nightly\"]\n" +
+        "       Bosun.exe --unschedule \"Plan 1 shutdown 2300\"\n" +
+        "       Bosun.exe --schedules";
+
+    // --scheduleN, --unschedule, --schedules; never --scheduled (a schedule's own run).
+    public static bool IsScheduleCommand(string[] args)
+    {
+        if (args.Length == 0) return false;
+        return Regex.IsMatch(args[0], @"^--schedule[1-9]$") || args[0] == "--schedules" || args[0] == "--unschedule";
+    }
+
+    // --scheduleN, --unschedule <name>, --schedules
+    public static int ScheduleCli(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--schedules")
+        {
+            List<Schedule> all = Schedules.Load();
+            if (all.Count == 0) Console.WriteLine("No schedules.");
+            foreach (Schedule x in all)
+                Console.WriteLine(x.Name + ": " + Schedules.WhenText(x) + ". " + Schedules.StepsText(x) + (x.Enabled ? "" : " (off)"));
+            return 0;
+        }
+        if (args[0] == "--unschedule")
+        {
+            if (args.Length != 2 || !Schedules.ValidName(args[1])) { Console.WriteLine(ScheduleUsage); return 2; }
+            Schedule found = Schedules.Load().Find(x => string.Equals(x.Name, args[1], StringComparison.OrdinalIgnoreCase));
+            if (found == null) { Console.WriteLine("No schedule is called \"" + args[1] + "\". Bosun.exe --schedules lists them."); return 2; }
+            string err = ScheduleTask.Do("delete", found);
+            Helper.Stop();
+            if (err != null && !err.Contains("cannot find")) { Console.WriteLine("Not deleted: " + err); return 1; }
+            List<Schedule> rest = Schedules.Load();
+            rest.RemoveAll(x => string.Equals(x.Name, found.Name, StringComparison.OrdinalIgnoreCase));
+            Schedules.Store(rest);
+            Logbook.Write("rigging.schedule", "deleted (command line)");
+            Console.WriteLine("Deleted \"" + found.Name + "\".");
+            return 0;
+        }
+
+        Match m = Regex.Match(args[0], @"^--schedule([1-9])$");
+        if (!m.Success) { Console.WriteLine(ScheduleUsage); return 2; }
+        int n = m.Groups[1].Value[0] - '0';
+        Plan p = Load(n);
+        if (p == null) { Console.WriteLine("Plan " + n + " is not saved. In Bosun, open Hygiene, tick what to clean, then Plans."); return 2; }
+
+        string time = null, when = "daily", date = null, days = null, power = null, name = null;
+        for (int i = 1; i < args.Length; i++)
+        {
+            string a = args[i];
+            Match t = Regex.Match(a, @"^([01]?\d|2[0-3]):([0-5]\d)$");
+            if (t.Success) time = int.Parse(t.Groups[1].Value).ToString("00") + ":" + t.Groups[2].Value;
+            else if (a == "--daily") when = "daily";
+            else if (a == "--once")
+            {
+                when = "once";
+                if (i + 1 < args.Length && Regex.IsMatch(args[i + 1], @"^\d{4}-\d{2}-\d{2}$")) date = args[++i];
+            }
+            else if (a == "--weekly" && i + 1 < args.Length) { when = "weekly"; days = args[++i]; }
+            else if (a == "--shutdown" || a == "--restart" || a == "--sleep") power = a.Substring(2);
+            else if (a == "--name" && i + 1 < args.Length) name = args[++i];
+            else { Console.WriteLine(ScheduleUsage); return 2; }
+        }
+        if (time == null) { Console.WriteLine(ScheduleUsage); return 2; }
+        if (when == "once" && date == null)
+        {
+            DateTime at = DateTime.Today.Add(TimeSpan.Parse(time));
+            date = (at > DateTime.Now ? at : at.AddDays(1)).ToString("yyyy-MM-dd");
+        }
+        if (name == null) name = "Plan " + n + " " + (power ?? "clean") + " " + time.Replace(":", "");
+
+        var steps = Steps(p);
+        if (power != null) steps.Add(new ScheduleStep { Kind = power, Arg = "" });
+        var s = new Schedule { Name = name, When = when, Time = time, Date = date, Days = days, Enabled = true, Steps = steps };
+        string why = Schedules.Check(s);
+        if (why != null) { Console.WriteLine("Not scheduled: " + why); return 2; }
+        if (Schedules.Load().Exists(x => string.Equals(x.Name, s.Name, StringComparison.OrdinalIgnoreCase)))
+            Console.WriteLine("Replacing the schedule called \"" + s.Name + "\".");
+        string failed = ScheduleTask.Do("save", s);
+        Helper.Stop();
+        if (failed != null) { Console.WriteLine("Not scheduled: " + failed); return 1; }
+        List<Schedule> list = Schedules.Load();
+        list.RemoveAll(x => string.Equals(x.Name, s.Name, StringComparison.OrdinalIgnoreCase));
+        list.Add(s);
+        Schedules.Store(list);
+        Logbook.Write("rigging.schedule", "saved, " + s.Steps.Count + " steps (command line)");
+        Console.WriteLine("Scheduled \"" + s.Name + "\": " + Schedules.WhenText(s) + ". " + Schedules.StepsText(s));
+        if (Schedules.EndsSession(s))
+            Console.WriteLine("It runs only if the PC is on at that time." + (power == "shutdown" || power == "restart"
+                ? " Windows gives 60 seconds' notice before it " + (power == "shutdown" ? "shuts down" : "restarts") + "; shutdown /a cancels it." : ""));
+        return 0;
+    }
+
     public static int List()
     {
         List<Plan> all = All();

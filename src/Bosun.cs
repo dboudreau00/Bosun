@@ -410,6 +410,9 @@ static class Program
         int planNumber; bool dryRun;
         if (Plans.ParseExecute(args, out planNumber, out dryRun)) { Cli.Attach(); return Plans.Execute(planNumber, dryRun); }
         if (args.Length == 1 && args[0] == "--plans") { Cli.Attach(); return Plans.List(); }
+        // A plan on a schedule: Bosun.exe --schedule1 23:00 [--daily | --weekly Mon,Fri | --once [date]] [--shutdown].
+        // Exact names only: "--scheduled" is how every schedule runs, below.
+        if (Plans.IsScheduleCommand(args)) { Cli.Attach(); return Plans.ScheduleCli(args); }
 
         // Per-monitor DPI awareness so window and monitor coordinates are real pixels.
         try { if (!Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) Native.SetProcessDPIAware(); }

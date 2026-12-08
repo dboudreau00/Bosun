@@ -234,6 +234,14 @@ static class Schedules
     static string X(string s) { return System.Security.SecurityElement.Escape(s); }
 
     // The task, built here from checked fields only.
+    // A schedule that ends the session must only run at its time: run late (after the PC was off at that
+    // time) it would clean and shut down just after the next start.
+    public static bool EndsSession(Schedule s)
+    {
+        if (s.Steps == null) return false;
+        return s.Steps.Exists(x => x.Kind == "shutdown" || x.Kind == "restart" || x.Kind == "sleep" || x.Kind == "signout");
+    }
+
     public static string TaskXml(Schedule s, string exe)
     {
         string start;
@@ -256,7 +264,7 @@ static class Schedules
             "<Triggers>" + trig + "</Triggers>" +
             "<Principals><Principal id=\"Author\"><UserId>" + X(sid) + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>" +
             "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" +
-            "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT12H</ExecutionTimeLimit>" +
+            "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>" + (EndsSession(s) ? "false" : "true") + "</StartWhenAvailable><ExecutionTimeLimit>PT12H</ExecutionTimeLimit>" +
             "<Enabled>" + (s.Enabled ? "true" : "false") + "</Enabled></Settings>" +
             "<Actions Context=\"Author\"><Exec><Command>" + X(exe) + "</Command><Arguments>--scheduled " + Url(Encoding.UTF8.GetBytes(s.Name)) + " " + Encode(s.Steps) + "</Arguments></Exec></Actions>" +
             "</Task>";
@@ -598,8 +606,31 @@ class ScheduleEditor : Form
             string key = StepKeys[i];
             menu.Items.Add(StepNames[i] + (key == "wait" ? "..." : key == "optimize" ? "..." : ""), null, delegate { AddStep(key); });
         }
+        List<Plan> plans = Plans.All();
+        if (plans.Count > 0)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            foreach (Plan p in plans)
+            {
+                Plan plan = p;
+                menu.Items.Add("Clean with " + p.Title, null, delegate { AddPlan(plan); });
+            }
+        }
         menu.Closed += delegate { BeginInvoke((Action)(() => menu.Dispose())); };
         menu.Show(add, new Point(0, add.Height));
+    }
+
+    // A plan's items as they are now (the schedule keeps this copy), after a restore point if the plan makes one.
+    void AddPlan(Plan p)
+    {
+        foreach (ScheduleStep st in Plans.Steps(p))
+        {
+            string why = Schedules.CheckStep(st);
+            if (why != null) { error.Text = "That step was not added: " + why + "."; return; }
+        }
+        error.Text = "";
+        steps.AddRange(Plans.Steps(p));
+        FillSteps();
     }
 
     void AddStep(string key)
@@ -608,16 +639,8 @@ class ScheduleEditor : Form
         if (key == "clean")
         {
             // The Hygiene items ticked now, with their options, are what the step will clean.
-            var ids = new List<string>();
-            var opts = new List<string>();
-            foreach (Cleaner c in Cleaners.All)
-            {
-                if (Settings.Get("Sel." + c.Id, c.DefaultOn ? "1" : "0") != "1") continue;
-                ids.Add(c.Id);
-                foreach (CleanOption o in c.Options) opts.Add(o.Key + "=" + (o.Value ? "1" : "0"));
-            }
-            if (ids.Count == 0) { error.Text = "Nothing is ticked in Hygiene. Tick the items to clean there first."; return; }
-            st.Arg = string.Join(",", ids.ToArray()) + (opts.Count > 0 ? "|" + string.Join(",", opts.ToArray()) : "");
+            st.Arg = Plans.Ticked();
+            if (st.Arg == null) { error.Text = "Nothing is ticked in Hygiene. Tick the items to clean there first."; return; }
         }
         else if (key == "wait")
         {
