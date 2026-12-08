@@ -124,6 +124,7 @@ static class Cleaners
         new RunHistoryCleaner(),
         new SearchHistoryCleaner(),
         new MuiCacheCleaner(),
+        new DeepScanCleaner(),
         new ShredCleaner(),
         new RecycleBinCleaner(),
         new ThumbnailCacheCleaner(),
@@ -167,6 +168,10 @@ static class FileClean
     static extern bool SetFileInformationByHandle(IntPtr h, int infoClass, ref uint info, uint size);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(IntPtr h, int infoClass, out AttributeTagInfo info, uint size);
+    [StructLayout(LayoutKind.Sequential)]
+    struct AttributeTagInfo { public uint Attributes; public uint ReparseTag; }
 
     static readonly IntPtr Invalid = new IntPtr(-1);
 
@@ -178,6 +183,32 @@ static class FileClean
         try { return Final(h); }
         finally { CloseHandle(h); }
     }
+
+    // The reparse tag of a file or folder, or 0 if it cannot be read.
+    public static uint ReparseTag(string path)
+    {
+        IntPtr h = CreateFile(@"\\?\" + path, FILE_READ_ATTRIBUTES, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+            FLAG_OPEN_REPARSE_POINT | FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        if (h == Invalid) return 0;
+        try { AttributeTagInfo t; return GetFileInformationByHandleEx(h, 9, out t, 8) ? t.ReparseTag : 0; }
+        finally { CloseHandle(h); }
+    }
+
+    // A link (junction, symbolic link or any other name surrogate) stands for something elsewhere: it is
+    // never followed. A folder synced by OneDrive and the like is a reparse point too, but it is the folder
+    // itself. A tag that cannot be read counts as a link.
+    public static bool IsLink(string path, FileAttributes a)
+    {
+        if ((a & FileAttributes.ReparsePoint) == 0) return false;
+        uint tag = ReparseTag(path);
+        return tag == 0 || (tag & 0x20000000) != 0;
+    }
+
+    public static bool IsCloud(uint tag) { return (tag & 0xFFFF0FFF) == 0x9000001A; }
+
+    // Kept only in the cloud (offline, recall on open or on data access): deleting it frees nothing here
+    // and removes the only copy, so it is always left alone.
+    public static bool CloudOnly(FileAttributes a) { return ((int)a & (0x1000 | 0x40000 | 0x400000)) != 0; }
 
     static string Final(IntPtr h)
     {
@@ -215,7 +246,9 @@ static class FileClean
         if (!Directory.Exists(full)) { why = full + " does not exist"; return null; }
         try
         {
-            if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) { why = full + " is a link, left alone"; return null; }
+            FileAttributes fa = File.GetAttributes(full);
+            if (IsLink(full, fa)) { why = full + " is a link, left alone"; return null; }
+            if (CloudOnly(fa)) { why = full + " is kept only in the cloud, left alone"; return null; }
         }
         catch { why = full + " could not be read"; return null; }
         string real = RealPath(full, true);
@@ -286,9 +319,10 @@ static class FileClean
             {
                 FileAttributes a;
                 try { a = e.Attributes; } catch { continue; }
-                bool isLink = (a & FileAttributes.ReparsePoint) != 0;
                 bool isDir = (a & FileAttributes.Directory) != 0;
                 if (ctx.IsKept(e.FullName)) { r.Note(KeptNote); continue; }
+                if (CloudOnly(a)) { r.Note(CloudNote); continue; }
+                bool isLink = IsLink(e.FullName, a);
                 if (isDir && !isLink) { stack.Push(e.FullName); dirs.Add(e.FullName); continue; }
 
                 if (cutoffUtc.HasValue && Newer(e, cutoffUtc.Value)) continue;
@@ -331,7 +365,8 @@ static class FileClean
             foreach (FileInfo f in files)
             {
                 ctx.Check();
-                if ((f.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if (IsLink(f.FullName, f.Attributes)) continue;
+                if (CloudOnly(f.Attributes)) { r.Note(CloudNote); continue; }
                 if (ctx.IsKept(f.FullName)) { r.Note(KeptNote); continue; }
                 long size = 0;
                 try { size = f.Length; } catch { }
@@ -348,7 +383,9 @@ static class FileClean
         try
         {
             if (!File.Exists(file)) return;
-            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return;
+            FileAttributes fa = File.GetAttributes(file);
+            if (IsLink(file, fa)) return;
+            if (CloudOnly(fa)) { r.Note(CloudNote); return; }
             if (ctx.IsKept(file)) { r.Note(KeptNote); return; }
             string dir = RealPath(Path.GetDirectoryName(file), true);
             if (dir == null) return;
@@ -360,7 +397,22 @@ static class FileClean
         catch { r.Skipped++; }
     }
 
+    // Removes a whole folder: its contents, then the folder itself once it is empty.
+    public static void RemoveFolder(string path, CleanContext ctx, CleanResult r)
+    {
+        string why;
+        string root = SafeRoot(path, out why);
+        if (root == null) { if (why != null) r.Note("Skipped: " + why + "."); return; }
+        if (ctx.IsKept(root) || ctx.IsKept(path.TrimEnd('\\'))) { r.Note(KeptNote); return; }
+        ClearContents(root, ctx, r, null);
+        if (ctx.Survey) return;
+        try { if (Directory.EnumerateFileSystemEntries(root).GetEnumerator().MoveNext()) return; } catch { return; }
+        string parent = RealPath(Path.GetDirectoryName(root), true);
+        if (parent != null) Delete(root, parent.TrimEnd('\\'));
+    }
+
     public const string KeptNote = "Items in Never touch folders were left alone.";
+    public const string CloudNote = "Files kept only in the cloud were left alone.";
 
     static bool Newer(FileSystemInfo e, DateTime cutoff)
     {
