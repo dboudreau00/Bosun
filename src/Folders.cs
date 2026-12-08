@@ -12,6 +12,15 @@ static class Folders
     public static List<string> NeverTouch() { return Split(Settings.Get("NeverTouch", "")); }
     public static void SetNeverTouch(List<string> list) { Settings.Set("NeverTouch", string.Join("|", list.ToArray())); }
 
+    // Where Deep scan looks: your profile until the list is changed.
+    public static List<string> DeepScanIn()
+    {
+        string s = Settings.Get("DeepScanIn", null);
+        if (s == null) return new List<string> { Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\') };
+        return Split(s);
+    }
+    public static void SetDeepScanIn(List<string> list) { Settings.Set("DeepScanIn", string.Join("|", list.ToArray())); }
+
     public static List<string> Split(string s)
     {
         var list = new List<string>();
@@ -93,7 +102,7 @@ class FolderList : Panel
 // Hygiene's folder settings.
 class FoldersDialog : Form
 {
-    readonly FolderList keep;
+    readonly FolderList look, keep;
 
     public FoldersDialog()
     {
@@ -106,12 +115,18 @@ class FoldersDialog : Form
         BackColor = Theme.Surface;
         Font = Theme.Ui;
         int w = Theme.S(560), pad = Theme.S(22), y = pad;
+        look = new FolderList("Deep scan looks in",
+            "Deep scan searches these folders and everything under them, except AppData, dot-folders in a profile and system folders.",
+            Folders.DeepScanIn());
+        look.SetBounds(pad, y, w - pad * 2, Theme.S(170));
+        Controls.Add(look);
+        y += Theme.S(186);
         keep = new FolderList("Never touch",
             "Nothing inside these folders is counted or deleted by any Hygiene item, the deep scan included.",
             Folders.NeverTouch());
-        keep.SetBounds(pad, y, w - pad * 2, Theme.S(200));
+        keep.SetBounds(pad, y, w - pad * 2, Theme.S(170));
         Controls.Add(keep);
-        y += Theme.S(212);
+        y += Theme.S(186);
         var ok = new FlatButton { Primary = true, Text = "Save", Height = Theme.S(36), Width = Theme.S(96), DialogResult = DialogResult.OK };
         var no = new FlatButton { Outline = true, Text = "Cancel", Height = Theme.S(36), Width = Theme.S(96), DialogResult = DialogResult.Cancel };
         ok.Location = new Point(w - pad - ok.Width, y);
@@ -132,5 +147,5 @@ class FoldersDialog : Form
         Native.DwmSetWindowAttribute(Handle, Native.DWMWA_TEXT_COLOR, ref text, 4);
     }
 
-    public void Save() { Folders.SetNeverTouch(keep.Items); }
+    public void Save() { Folders.SetDeepScanIn(look.Items); Folders.SetNeverTouch(keep.Items); }
 }
