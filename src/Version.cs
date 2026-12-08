@@ -7,5 +7,5 @@ using System.Reflection;
 
 static class BosunVersion
 {
-    public const string Text = "0.0.57";
+    public const string Text = "0.0.58";
 }
