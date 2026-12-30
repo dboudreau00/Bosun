@@ -103,6 +103,10 @@ While a clean runs, Bosun stays on the Hygiene page: Back, Esc and the shortcuts
 
 Bosun never follows a link out of the folder it is cleaning. Each file is opened and its real location checked before it is deleted through that same handle, and folders such as your profile, Windows or Program Files are refused outright.
 
+![Deep scan after a survey, with its options and what it found](docs/screenshots/11-deep-scan.png)
+
+![Found items: everything Deep scan found, biggest first](docs/screenshots/12-found-items.png)
+
 **Folders.** **Folders...** at the top of the page holds two lists: where **Deep scan** looks (your profile until you change it), and **Never touch**, folders Hygiene must leave alone. Nothing inside them is counted or deleted by any item, including scheduled cleans, and a folder reached through a link or a short name is recognised as the same folder. Changing the list asks for a new survey before **Clean** is enabled again.
 
 **Admin rights.** Bosun itself runs as you. The first time a survey or clean includes a part that needs admin, Windows asks once (UAC), and Bosun starts a second copy of itself with admin rights for the rest of the session. That copy only accepts the names of Bosun's own built-in items over a private channel, never commands or paths to clean (the only paths it is given are your Never touch folders, which can only make it leave more alone), and it closes when Bosun closes. If you say no, the parts that need admin are skipped and the rest still runs.
@@ -247,7 +251,9 @@ It uses the C# compiler that comes with Windows (`%WINDIR%\Microsoft.NET\Framewo
 | `Bosun.cs` | Win32 calls, settings, theme, shared controls, the entry point |
 | `Shell.cs` | The window frame and Home |
 | `Display.cs` | Display, Identify and window layouts |
-| `Hygiene.cs` | Hygiene: the safe file and registry cleaning, every cleaner, the page |
+| `Hygiene.cs` | Hygiene: the safe file and registry cleaning, most cleaners, the page |
+| `DeepScan.cs`, `ClaudeCode.cs`, `EventLogs.cs` | The Deep scan, Claude Code data and Event logs cleaners |
+| `Folders.cs`, `Found.cs`, `Plans.cs` | The Folders and Found items windows, right-click menus, saved plans and the command line |
 | `Elevation.cs` | The admin helper and its pipe |
 | `Rigging.cs`, `Startup.cs`, `Glance.cs`, `Schedule.cs` | Rigging: switches, startup entries, the read-only lists, schedules |
 | `Anchors.cs`, `Hull.cs`, `Logbook.cs` | Anchors, Hull and the logbook |
